@@ -20,9 +20,9 @@ pub fn (a Cell) == (b Cell) bool {
 fn main() {
 	println(if Cell{
 		value: 5
-	}.py2v_equal1(Cell{
+	} == Cell{
 		value: 5
-	}) {
+	} {
 		'True'
 	} else {
 		'False'

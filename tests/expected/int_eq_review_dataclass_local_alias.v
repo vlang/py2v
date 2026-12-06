@@ -18,6 +18,10 @@ pub fn (a ZeroEq) == (b ZeroEq) bool {
 	return a.py2v_equal1(b)
 }
 
+fn same_zero_eq(left ZeroEq, right ZeroEq) bool {
+	return left.py2v_equal1(right)
+}
+
 pub struct Local {
 pub mut:
 	value Any
@@ -35,15 +39,15 @@ fn make_local() bool {
 	// pass
 	return Local{
 		value: 5
-	}.py2v_equal1(Local{
+	} == Local{
 		value: 5
-	})
+	}
 }
 
 fn main() {
-	println((if ZeroEq{
+	println((if same_zero_eq(ZeroEq{
 		value: 5
-	}.py2v_equal1(ZeroEq{
+	}, ZeroEq{
 		value: 5
 	}) {
 		'True'

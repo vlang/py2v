@@ -21,34 +21,22 @@ fn dyn(x Any) Any {
 	return pyrt.plus(x, pyrt.box(3))
 }
 
-fn main() {
-	println(if pyrt.eq(Cell{
-		value: dyn(2)
-	}.value, Cell{
-		value: 5
-	}.value) {
-		'True'
-	} else {
-		'False'
-	})
-	println((if pyrt.eq(Cell{
-		value: dyn(-2)
-	}.value, pyrt.box(true)) {
-		'True'
-	} else {
-		'False'
-	}).str() + ' ' + (if pyrt.eq(Cell{
-		value: dyn(-2)
-	}.value, pyrt.box(1.0)) {
+fn check(actual Cell, expected Cell, one Cell) {
+	println(if pyrt.eq(actual.value, expected.value) { 'True' } else { 'False' })
+	println((if pyrt.eq(one.value, pyrt.box(true)) { 'True' } else { 'False' }).str() + ' ' + (if pyrt.eq(one.value, pyrt.box(1.0)) {
 		'True'
 	} else {
 		'False'
 	}).str())
-	println(if !pyrt.eq(Cell{
+	println(if !pyrt.eq(actual.value, pyrt.box(5)) { 'True' } else { 'False' })
+}
+
+fn main() {
+	check(Cell{
 		value: dyn(2)
-	}.value, pyrt.box(5)) {
-		'True'
-	} else {
-		'False'
+	}, Cell{
+		value: 5
+	}, Cell{
+		value: dyn(-2)
 	})
 }

@@ -24,9 +24,9 @@ fn f(x Any) Any {
 fn main() {
 	println(if Cell{
 		value: f(2)
-	}.py2v_equal1(Cell{
+	} == Cell{
 		value: 5
-	}) {
+	} {
 		'True'
 	} else {
 		'False'

@@ -19,19 +19,19 @@ pub fn (a Node) == (b Node) bool {
 }
 
 fn main() {
-	println((if (&Node{
+	println((if &Node{
 		value: 1
-	}).py2v_equal1(*(&Node{
+	} == &Node{
 		value: 1
-	})) {
+	} {
 		'True'
 	} else {
 		'False'
-	}).str() + ' ' + (if (&Node{
+	}).str() + ' ' + (if &Node{
 		value: 1
-	}).py2v_equal1(*(&Node{
+	} == &Node{
 		value: 2
-	})) {
+	} {
 		'True'
 	} else {
 		'False'

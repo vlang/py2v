@@ -72,7 +72,7 @@ mut:
 	// Class metadata
 	class_attr_symbols  map[string]map[string]string
 	class_field_escapes map[string]map[string]string
-	class_field_types   map[string]map[string]string
+	class_field_types   map[string]map[string][2]string // Python field to [emitted name, type]
 	declared_fields     map[string]string
 	class_equality      map[string]string
 	class_base_names    map[string][]string
@@ -4326,7 +4326,7 @@ pub fn (mut t VTranspiler) visit_class_def(node ClassDef) string {
 	}
 	_ = is_dataclass // used below for field-default emission
 	mut fields := []string{}
-	mut equality_fields := map[string]string{}
+	mut equality_fields := map[string][2]string{}
 	mut field_names := []string{}
 	mut base_names := []string{}
 	mut class_attr_values := []string{}
@@ -4470,7 +4470,7 @@ pub fn (mut t VTranspiler) visit_class_def(node ClassDef) string {
 			if typ == 'auto' {
 				typ = 'Any'
 			}
-			equality_fields[decl] = typ
+			equality_fields[decl] = [field_name, typ]!
 			declared := node.body.any(it is AnnAssign && it.target is Name && it.target.id == decl
 				&& it.target.api.starts_with('__py2v__.declared:'))
 			t.declared_fields['${node.name}.${decl}'] = if declared { typ } else { '' }
@@ -4547,7 +4547,7 @@ pub fn (mut t VTranspiler) visit_class_def(node ClassDef) string {
 		}
 	}
 	t.class_base_names[node.name] = embeddable_bases
-	mut all_fields := map[string]string{}
+	mut all_fields := map[string][2]string{}
 	for base in embeddable_bases.reverse() {
 		maps.merge_in_place(mut all_fields, t.class_field_types[base])
 	}
@@ -4561,11 +4561,11 @@ pub fn (mut t VTranspiler) visit_class_def(node ClassDef) string {
 	typed_shape := node.bases.any(enum_base_api(it) == '__py2v__.typing_shape')
 		|| base_names.any(it in ['NamedTuple', 'TypedDict'] || t.class_equality[it] == 'typing_shape')
 	if typed_shape { t.class_equality[node.name] = 'typing_shape' }
-	if !explicit_eq && !typed_shape && all_fields.values().any(it in boxed_types) {
+	if !explicit_eq && !typed_shape && node.name == emitted_name && all_fields.values().any(it[1] in boxed_types) {
 		mut terms := []string{}
 		if is_dataclass && dataclass_eq {
-			for field, typ in all_fields {
-				name := field_escapes[field] or { escape_leading_underscore(field) }
+			for field in all_fields.values() {
+				name, typ := field[0], field[1]
 				terms << (t.boxed_equality('a.${name}', 'b.${name}', typ, typ) or { 'a.${name} == b.${name}' })
 			}
 		} else if parent != '' {
@@ -10107,7 +10107,7 @@ pub fn (mut t VTranspiler) visit_boolop(node BoolOp) string {
 const boxed_types = ['Any', 'pyrt.Value', '[]Any', '[]pyrt.Value']!
 
 fn (t &VTranspiler) comparison_type(expr Expr) string {
-	if expr is Attribute && (expr.value is Name || expr.value is Call) {
+	if expr is Attribute && expr.value is Name {
 		return t.declared_fields[t.comparison_type(expr.value).trim_left('&') + '.' + expr.attr]
 	}
 	if expr is Name && expr.api.starts_with('__py2v__.declared:') {
@@ -10116,12 +10116,12 @@ fn (t &VTranspiler) comparison_type(expr Expr) string {
 	if expr is Constant && expr.value is NoneValue { return 'none' }
 	if expr is Constant && expr.value !is u64 { return t.map_type(expr.v_annotation or { '' }) }
 	if expr is List && expr.elts.len > 0 && expr.elts.all(it is Constant) {
-		return '[]${t.comparison_type(expr.elts[0])}'
+		elem := t.comparison_type(expr.elts[0])
+		if elem != '' && expr.elts.all(t.comparison_type(it) == elem) { return '[]${elem}' }
 	}
 	if expr is Subscript && expr.slice is Slice && (expr.value is Name || expr.value is Attribute) {
 		return t.comparison_type(expr.value)
 	}
-	if expr is Call && expr.func is Name && expr.func.id in t.known_classes { return expr.func.id }
 	return ''
 }
 
@@ -11321,16 +11321,15 @@ fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type
 		}
 
 		// String methods
-		if method in ['count', 'index', 'remove'] && vargs.len > 0 && node.args.len == vargs.len
-			&& (method != 'index' || vargs.len == 1)
+		if method in ['count', 'index', 'remove'] && attr_node.value is Name && vargs.len == 1
 			&& t.comparison_type(attr_node.value) in ['[]Any', '[]pyrt.Value']
-			&& node.args.all(can_box_comparison(t.comparison_type(it))) {
+			&& node.args.len == 1 && can_box_comparison(t.comparison_type(node.args[0])) {
 			t.add_using('pyrt')
-			if method == 'remove' && vargs.len == 1 {
-				return 'pyrt.remove_value(mut ${obj}, ${equality_value(vargs[0], '')}) or { pyrt.fail(err) }'
+			needle := equality_value(vargs[0], '')
+			if method == 'remove' {
+				return 'pyrt.remove_value(mut ${obj}, ${needle}) or { pyrt.fail(err) }'
 			}
-			args := vargs.map(equality_value(it, '')).join(', ')
-			return "pyrt.to_int(pyrt.call_method(pyrt.box(${obj}), '${method}', [${args}]) or { pyrt.fail(err) })"
+			return "pyrt.to_int(pyrt.call_method(pyrt.box(${obj}), '${method}', [${needle}]) or { pyrt.fail(err) })"
 		}
 		match method {
 			'strip' {

@@ -12,9 +12,9 @@ def dyn(x: Any) -> Any:
     return x + 3
 
 
-def check(left: Cell) -> None:
-    print(left == Cell(5, "x"), left == Cell(5, "y"))
+def check(left: Cell, same: Cell, different: Cell) -> None:
+    print(left == same, left == different)
 
 
 if __name__ == "__main__":
-    check(Cell(dyn(2), "x"))
+    check(Cell(dyn(2), "x"), Cell(5, "x"), Cell(5, "y"))

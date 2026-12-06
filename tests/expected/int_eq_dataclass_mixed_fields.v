@@ -22,18 +22,8 @@ fn dyn(x Any) Any {
 	return pyrt.plus(x, pyrt.box(3))
 }
 
-fn check(left Cell) {
-	println((if left.py2v_equal1(Cell{
-		value: 5
-		label: 'x'
-	}) {
-		'True'
-	} else {
-		'False'
-	}).str() + ' ' + (if left.py2v_equal1(Cell{
-		value: 5
-		label: 'y'
-	}) {
+fn check(left Cell, same Cell, different Cell) {
+	println((if left.py2v_equal1(same) { 'True' } else { 'False' }).str() + ' ' + (if left.py2v_equal1(different) {
 		'True'
 	} else {
 		'False'
@@ -44,5 +34,11 @@ fn main() {
 	check(Cell{
 		value: dyn(2)
 		label: 'x'
+	}, Cell{
+		value: 5
+		label: 'x'
+	}, Cell{
+		value: 5
+		label: 'y'
 	})
 }

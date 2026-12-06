@@ -10918,7 +10918,8 @@ def process_file(file_path: str, project: Optional[ProjectFacts] = None) -> str:
         for event in table._occurrences:
             node, scope, binding_id = event.node, table.scopes[event.scope], getattr(event.node, "_binding", None)
             if (isinstance(node, ast.Name) and binding_id in range(len(table.bindings)) and (binding := table.bindings[binding_id]).scope == scope.id
-                    and ((scope.kind == "function" and event.role == "load" and counts.get((scope.id, event.name)) == 1)
+                    and ((scope.kind == "function" and event.role == "load" and counts.get((scope.id, event.name)) == 1
+                          and all(getattr(arg, "_binding", None) != binding_id for arg in (scope._node.args.vararg, scope._node.args.kwarg)))
                          or (scope.kind == "class" and event.role == "site" and len(binding.sites) == 1))):
                 receiver = getattr(scope._node, "_class_name", "") if binding.is_param and event.name == "self" else ""
                 if typ := declarations.get(binding.id) or (receiver if receiver and not scope._node.decorator_list else ""):

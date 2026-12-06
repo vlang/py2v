@@ -39,10 +39,10 @@ fn main() {
 	println(if Child{
 		label:  'x'
 		Parent: Parent{ value: dyn(2) }
-	}.py2v_equal1(Child{
+	} == Child{
 		label:  'y'
 		Parent: Parent{ value: 5 }
-	}) {
+	} {
 		'True'
 	} else {
 		'False'

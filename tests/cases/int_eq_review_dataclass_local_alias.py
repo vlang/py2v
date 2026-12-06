@@ -5,6 +5,9 @@ from typing import Any
 class ZeroEq:
     value: Any
 
+def same_zero_eq(left: ZeroEq, right: ZeroEq) -> bool:
+    return left == right
+
 def make_local():
     from dataclasses import dataclass as dc
 
@@ -15,4 +18,4 @@ def make_local():
     return Local(5) == Local(5)
 
 if __name__ == "__main__":
-    print(ZeroEq(5) == ZeroEq(5), make_local())
+    print(same_zero_eq(ZeroEq(5), ZeroEq(5)), make_local())

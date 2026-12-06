@@ -7,10 +7,10 @@ class Cell:
     value: Any
 
 
-def check(left: Cell, alias: Cell) -> None:
-    print(left == alias, left == Cell(5), left != Cell(5))
+def check(left: Cell, alias: Cell, other: Cell) -> None:
+    print(left == alias, left == other, left != other)
 
 
 if __name__ == "__main__":
     left = Cell(5)
-    check(left, left)
+    check(left, left, Cell(5))

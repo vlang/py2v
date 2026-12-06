@@ -18,25 +18,19 @@ pub fn (a Cell) == (b Cell) bool {
 	return a.py2v_equal1(b)
 }
 
-fn check(left Cell, alias Cell) {
-	println((if left.py2v_equal1(alias) { 'True' } else { 'False' }).str() + ' ' + (if left.py2v_equal1(Cell{
-		value: 5
-	}) {
+fn check(left Cell, alias Cell, other Cell) {
+	println((if left.py2v_equal1(alias) { 'True' } else { 'False' }).str() + ' ' + (if left.py2v_equal1(other) {
 		'True'
 	} else {
 		'False'
-	}).str() + ' ' + (if !left.py2v_equal1(Cell{
-		value: 5
-	}) {
-		'True'
-	} else {
-		'False'
-	}).str())
+	}).str() + ' ' + (if !left.py2v_equal1(other) { 'True' } else { 'False' }).str())
 }
 
 fn main() {
 	left := Cell{
 		value: 5
 	}
-	check(left, left)
+	check(left, left, Cell{
+		value: 5
+	})
 }

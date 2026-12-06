@@ -90,7 +90,7 @@ int_eq_boxed_array_equality.v	4
 int_eq_boxed_array_index.v	4
 int_eq_boxed_array_membership.v	5
 int_eq_boxed_array_remove.v	4
-int_eq_boxed_scalar_fields.v	10
+int_eq_boxed_scalar_fields.v	6
 int_eq_chained_boxed_equality.v	3
 int_eq_custom_dataclass_equality.v	3
 int_eq_custom_plain_equality.v	3
@@ -105,6 +105,11 @@ int_eq_narrow_declared_local.v	3
 int_eq_narrow_declared_slice.v	3
 int_eq_narrow_for_rebind.v	1
 int_eq_narrow_nested_parameter.v	1
+int_eq_narrow_review_escaped_base.v	3
+int_eq_narrow_review_mixed_bool_int.v	1
+int_eq_narrow_review_mixed_int_float.v	1
+int_eq_narrow_review_shadowed_constructor.v	2
+int_eq_narrow_review_variadic.v	2
 int_eq_narrow_shadowed_self.v	1
 int_eq_narrow_walrus.v	1
 int_eq_plain_class_identity.v	2
