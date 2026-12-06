@@ -15,6 +15,15 @@ pub mut:
 
 pub struct IntList {
 pub mut:
-	NONE Any
-	REST &IntListNonEmpty
+	NONE           Any
+	REST           &IntListNonEmpty
+	py2v_identity1 []u8 = [u8(0)]
+}
+
+pub fn (a IntList) py2v_equal1(b IntList) bool {
+	return a.py2v_identity1.data == b.py2v_identity1.data
+}
+
+pub fn (a IntList) == (b IntList) bool {
+	return a.py2v_equal1(b)
 }

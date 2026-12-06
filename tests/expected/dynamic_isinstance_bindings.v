@@ -30,7 +30,16 @@ fn (a Any) < (b Any) bool {
 
 pub struct Holder {
 pub mut:
-	kind Any
+	kind           Any
+	py2v_identity1 []u8 = [u8(0)]
+}
+
+pub fn (a Holder) py2v_equal1(b Holder) bool {
+	return a.py2v_identity1.data == b.py2v_identity1.data
+}
+
+pub fn (a Holder) == (b Holder) bool {
+	return a.py2v_equal1(b)
 }
 
 fn (mut self Holder) init(kind Any) {

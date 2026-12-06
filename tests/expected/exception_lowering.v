@@ -16,7 +16,16 @@ type Any = pyrt.Value
 
 pub struct PortageException {
 pub mut:
-	value Any
+	value          Any
+	py2v_identity1 []u8 = [u8(0)]
+}
+
+pub fn (a PortageException) py2v_equal1(b PortageException) bool {
+	return a.py2v_identity1.data == b.py2v_identity1.data
+}
+
+pub fn (a PortageException) == (b PortageException) bool {
+	return a.py2v_equal1(b)
 }
 
 fn (mut self PortageException) init(value Any) {
@@ -34,6 +43,14 @@ pub fn py2v_new_portage_exception(value Any) PortageException {
 // initialiser call.
 pub struct PortageKeyError {
 	PortageException
+}
+
+pub fn (a PortageKeyError) py2v_equal1(b PortageKeyError) bool {
+	return a.PortageException == b.PortageException
+}
+
+pub fn (a PortageKeyError) == (b PortageKeyError) bool {
+	return a.py2v_equal1(b)
 }
 
 fn (mut self PortageKeyError) init(value Any) {

@@ -6,8 +6,17 @@ type Any = pyrt.Value
 
 pub struct Args {
 pub mut:
-	a_bin string
-	only  []Any
+	a_bin          string
+	only           []Any
+	py2v_identity1 []u8 = [u8(0)]
+}
+
+pub fn (a Args) py2v_equal1(b Args) bool {
+	return a.py2v_identity1.data == b.py2v_identity1.data
+}
+
+pub fn (a Args) == (b Args) bool {
+	return a.py2v_equal1(b)
 }
 
 fn (mut self Args) init() {

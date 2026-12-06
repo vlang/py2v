@@ -57,5 +57,9 @@ pub fn same_object(a Value, b Value) bool {
 	if left != 0 || right != 0 {
 		return left != 0 && left == right
 	}
+	if (a is int && b is i64) || (a is i64 && b is int) {
+		n := integral_value(a)
+		return n >= -5 && n <= 256 && n == integral_value(b)
+	}
 	return a == b
 }

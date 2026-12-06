@@ -10776,9 +10776,20 @@ def process_file(file_path: str, project: Optional[ProjectFacts] = None) -> str:
         table = _resolve_bindings(tree)
     _mark_math_members(tree, table)
     _unquote_annotations(tree, table)
+    comparison_types = {"Any", "pyrt.Value", "int", "bool", "float", "str"} | {
+        n.name for n in ast.walk(tree) if isinstance(n, ast.ClassDef)}
+    comparison_declarations = {n: text for n in ast.walk(tree) if isinstance(n, (ast.arg, ast.AnnAssign))
+                               and n.annotation and ((text := _unparse_expr(n.annotation)) in comparison_types or text.startswith(("list[", "List[")))}
     if _encode_local_identifiers(tree, table):
         table = _resolve_bindings(tree)
     if table is not None:
+        paths = _stable_import_paths(tree, table)
+        for cls in (n for n in ast.walk(tree) if isinstance(n, ast.ClassDef)):
+            for item in cls.bases + [d.func if isinstance(d, ast.Call) else d for d in cls.decorator_list]:
+                path = _qualified_import(item, paths)
+                if path in ("dataclasses.dataclass", "typing.NamedTuple", "typing.TypedDict",
+                            "typing_extensions.TypedDict", "typing_extensions.NamedTuple"):
+                    item._api = path if path == "dataclasses.dataclass" else "__py2v__.typing_shape"
         if project is None:
             _fold_sum_after_scalar_setter(tree, table)
         _lower_scalar_aliases(tree, table)
@@ -10895,6 +10906,23 @@ def process_file(file_path: str, project: Optional[ProjectFacts] = None) -> str:
     _mark_project_class_references(tree, table, project)
     if table is not None:
         _mark_literal_list_semantics(tree)
+        counts = {}
+        for event in table._occurrences:
+            scope = event.scope
+            while scope and event.role != "load" and not getattr(table.scopes[scope]._node, "_main_guard", False):
+                counts[scope, event.name] = counts.get((scope, event.name), 0) + 1
+                scope = table.scopes[scope].parent
+        declarations = {getattr(n.target if isinstance(n, ast.AnnAssign) else n, "_binding", None): text
+                        for n in ast.walk(tree) if (text := comparison_declarations.get(n)) and n.annotation and text == _unparse_expr(n.annotation)
+                        and (isinstance(n, ast.arg) or n.value is None or _is_empty_container(n.value) or _infer_type_from_value(n.value) == text)}
+        for event in table._occurrences:
+            node, scope, binding_id = event.node, table.scopes[event.scope], getattr(event.node, "_binding", None)
+            if (isinstance(node, ast.Name) and binding_id in range(len(table.bindings)) and (binding := table.bindings[binding_id]).scope == scope.id
+                    and ((scope.kind == "function" and event.role == "load" and counts.get((scope.id, event.name)) == 1)
+                         or (scope.kind == "class" and event.role == "site" and len(binding.sites) == 1))):
+                receiver = getattr(scope._node, "_class_name", "") if binding.is_param and event.name == "self" else ""
+                if typ := declarations.get(binding.id) or (receiver if receiver and not scope._node.decorator_list else ""):
+                    node._api = getattr(node, "_api", "") or "__py2v__.declared:" + typ
 
     # Detect nesting levels
     _detect_nesting_levels(tree)
