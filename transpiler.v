@@ -1,5 +1,7 @@
 module main
 
+import maps
+
 const max_generated_line_len = 121
 
 pub struct VTranspiler {
@@ -70,6 +72,9 @@ mut:
 	// Class metadata
 	class_attr_symbols  map[string]map[string]string
 	class_field_escapes map[string]map[string]string
+	class_field_types   map[string]map[string][2]string // Python field to [emitted name, type]
+	declared_fields     map[string]string
+	class_equality      map[string]string
 	class_base_names    map[string][]string
 	class_direct_fields map[string][]string
 	class_type_params   map[string][]string // type_params per class name
@@ -4298,8 +4303,9 @@ pub fn (mut t VTranspiler) visit_class_def(node ClassDef) string {
 
 	// Detect @dataclass decorator — changes field emission strategy
 	mut is_dataclass := false
+	mut dataclass_eq := true
 	for d in node.decorator_list {
-		if d is Name && (d as Name).id == 'dataclass' {
+		if d is Name && (d.id == 'dataclass' || d.api == 'dataclasses.dataclass') {
 			is_dataclass = true
 			break
 		}
@@ -4309,14 +4315,18 @@ pub fn (mut t VTranspiler) visit_class_def(node ClassDef) string {
 		}
 		if d is Call {
 			fn_part := (d as Call).func
-			if fn_part is Name && (fn_part as Name).id == 'dataclass' {
+			if (fn_part is Name && (fn_part.id == 'dataclass' || fn_part.api == 'dataclasses.dataclass'))
+				|| (fn_part is Attribute && fn_part.attr == 'dataclass') {
 				is_dataclass = true
+				dataclass_eq = !d.keywords.any((it.arg or { '' }) == 'eq' && (is_zero_numeric_literal(it.value)
+					|| (it.value is Constant && it.value.value is bool && !(it.value.value as bool))))
 				break
 			}
 		}
 	}
 	_ = is_dataclass // used below for field-default emission
 	mut fields := []string{}
+	mut equality_fields := map[string][2]string{}
 	mut field_names := []string{}
 	mut base_names := []string{}
 	mut class_attr_values := []string{}
@@ -4460,6 +4470,10 @@ pub fn (mut t VTranspiler) visit_class_def(node ClassDef) string {
 			if typ == 'auto' {
 				typ = 'Any'
 			}
+			equality_fields[decl] = [field_name, typ]!
+			declared := node.body.any(it is AnnAssign && it.target is Name && it.target.id == decl
+				&& it.target.api.starts_with('__py2v__.declared:'))
+			t.declared_fields['${node.name}.${decl}'] = if declared { typ } else { '' }
 			if typ !in node.type_params && should_emit_ref_field_type(typ) {
 				typ = '&${typ}'
 			}
@@ -4533,6 +4547,40 @@ pub fn (mut t VTranspiler) visit_class_def(node ClassDef) string {
 		}
 	}
 	t.class_base_names[node.name] = embeddable_bases
+	mut all_fields := map[string][2]string{}
+	for base in embeddable_bases.reverse() {
+		maps.merge_in_place(mut all_fields, t.class_field_types[base])
+	}
+	maps.merge_in_place(mut all_fields, equality_fields)
+	t.class_field_types[node.name] = all_fields.clone()
+	mut equality := ''
+	explicit_eq := method_names['=='] || method_names['__eq__']
+	parent := embeddable_bases.filter(t.class_equality[it] !in ['', 'typing_shape'])[0] or { '' }
+	native_eq := explicit_eq || parent != '' || (is_dataclass && dataclass_eq)
+	t.class_equality[node.name] = if native_eq { '==' } else { '' }
+	typed_shape := node.bases.any(enum_base_api(it) == '__py2v__.typing_shape')
+		|| base_names.any(it in ['NamedTuple', 'TypedDict'] || t.class_equality[it] == 'typing_shape')
+	if typed_shape { t.class_equality[node.name] = 'typing_shape' }
+	if !explicit_eq && !typed_shape && node.name == emitted_name && all_fields.values().any(it[1] in boxed_types) {
+		mut terms := []string{}
+		if is_dataclass && dataclass_eq {
+			for field in all_fields.values() {
+				name, typ := field[0], field[1]
+				terms << (t.boxed_equality('a.${name}', 'b.${name}', typ, typ) or { 'a.${name} == b.${name}' })
+			}
+		} else if parent != '' {
+			terms << 'a.${t.local_class_name(parent)} == b.${t.local_class_name(parent)}'
+		} else {
+			field := t.runtime_helper_name('identity')
+			fields << t.indent_code('${field} []u8 = [u8(0)]', 1)
+			terms << 'a.${field}.data == b.${field}.data'
+		}
+		params := node.type_params.join(', ')
+		typ := if params == '' { emitted_name } else { '${emitted_name}[${params}]' }
+		comparator := t.runtime_helper_name('equal')
+		t.class_equality[node.name] = comparator
+		equality = '\n\npub fn (a ${typ}) ${comparator}(b ${typ}) bool {\n\treturn ${terms.join(' && ')}\n}\n\npub fn (a ${typ}) == (b ${typ}) bool {\n\treturn a.${comparator}(b)\n}'
+	}
 
 	mut all_parts := []string{}
 	all_parts << embeds
@@ -4709,7 +4757,7 @@ pub fn (mut t VTranspiler) visit_class_def(node ClassDef) string {
 		}
 	}
 
-	mut result := struct_def
+	mut result := struct_def + equality
 	if methods.len > 0 {
 		result += '\n\n' + methods.join('\n\n')
 	}
@@ -10056,6 +10104,49 @@ pub fn (mut t VTranspiler) visit_boolop(node BoolOp) string {
 	return parts.join(' ${op} ')
 }
 
+const boxed_types = ['Any', 'pyrt.Value', '[]Any', '[]pyrt.Value']!
+
+fn (t &VTranspiler) comparison_type(expr Expr) string {
+	if expr is Attribute && expr.value is Name {
+		return t.declared_fields[t.comparison_type(expr.value).trim_left('&') + '.' + expr.attr]
+	}
+	if expr is Name && expr.api.starts_with('__py2v__.declared:') {
+		return t.map_type(expr.api.all_after(':'))
+	}
+	if expr is Constant && expr.value is NoneValue { return 'none' }
+	if expr is Constant && expr.value !is u64 { return t.map_type(expr.v_annotation or { '' }) }
+	if expr is List && expr.elts.len > 0 && expr.elts.all(it is Constant) {
+		elem := t.comparison_type(expr.elts[0])
+		if elem != '' && expr.elts.all(t.comparison_type(it) == elem) { return '[]${elem}' }
+	}
+	if expr is Subscript && expr.slice is Slice && (expr.value is Name || expr.value is Attribute) {
+		return t.comparison_type(expr.value)
+	}
+	return ''
+}
+
+fn can_box_comparison(typ string) bool {
+	return typ in boxed_types || typ == 'none'
+		|| typ.trim_left('[]') in ['int', 'i64', 'bool', 'f64', 'string']
+}
+
+fn equality_value(code string, typ string) string {
+	if code == 'none' { return 'pyrt.none_' }
+	return if typ in ['Any', 'pyrt.Value'] { code } else { 'pyrt.box(${code})' }
+}
+
+fn (mut t VTranspiler) boxed_equality(a string, b string, at string, bt string) ?string {
+	comparator := t.class_equality[at]
+	if at == bt && comparator.starts_with('py2v_') {
+		argument := if t.is_ref_class_type(bt) { '*${as_receiver(b)}' } else { b }
+		return '${as_receiver(a)}.${comparator}(${argument})'
+	}
+	if at !in boxed_types && bt !in boxed_types { return none }
+	if !can_box_comparison(at) || !can_box_comparison(bt) { return none }
+	t.add_using('pyrt')
+	return 'pyrt.eq(${equality_value(a, at)}, ${equality_value(b, bt)})'
+}
+
 // visit_compare emits V code for comparison expressions (Compare).
 pub fn (mut t VTranspiler) visit_compare(node Compare) string {
 	if node.ops.len > 1 && node.comparators.len == node.ops.len {
@@ -10068,6 +10159,15 @@ pub fn (mut t VTranspiler) visit_compare(node Compare) string {
 		WideSink.unapproved
 	}
 	left := t.visit_expr_at(*node.left, sink, '')
+	if (node.ops[0] is In || node.ops[0] is NotIn)
+		&& t.comparison_type(node.comparators[0]) in ['[]Any', '[]pyrt.Value']
+		&& can_box_comparison(t.comparison_type(node.left)) {
+		t.add_using('pyrt')
+		needle := equality_value(left, t.comparison_type(node.left))
+		items := t.visit_expr(node.comparators[0])
+		negate := if node.ops[0] is NotIn { '!' } else { '' }
+		return '${negate}(pyrt.item_in(${needle}, pyrt.box(${items})) or { pyrt.fail(err) })'
+	}
 
 	if node.ops.len > 0 && node.ops[0] is In {
 		// Check if right side is dict.values() - use .keys().map() for V compatibility
@@ -10111,6 +10211,11 @@ pub fn (mut t VTranspiler) visit_compare(node Compare) string {
 
 	op := op_to_symbol(get_cmp_op_type(node.ops[0]))
 	mut right := t.visit_expr_at(node.comparators[0], sink, '')
+	if node.ops[0] is Eq || node.ops[0] is NotEq {
+		if equal := t.boxed_equality(left, right, t.comparison_type(node.left), t.comparison_type(node.comparators[0])) {
+			return if op == '!=' { '!${equal}' } else { equal }
+		}
+	}
 	if op in ['==', '!=', '<', '<=', '>', '>='] {
 		lt := t.infer_expr_type(node.left)
 		rt := t.infer_expr_type(node.comparators[0])
@@ -11216,6 +11321,16 @@ fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type
 		}
 
 		// String methods
+		if method in ['count', 'index', 'remove'] && attr_node.value is Name && vargs.len == 1
+			&& t.comparison_type(attr_node.value) in ['[]Any', '[]pyrt.Value']
+			&& node.args.len == 1 && can_box_comparison(t.comparison_type(node.args[0])) {
+			t.add_using('pyrt')
+			needle := equality_value(vargs[0], '')
+			if method == 'remove' {
+				return 'pyrt.remove_value(mut ${obj}, ${needle}) or { pyrt.fail(err) }'
+			}
+			return "pyrt.to_int(pyrt.call_method(pyrt.box(${obj}), '${method}', [${needle}]) or { pyrt.fail(err) })"
+		}
 		match method {
 			'strip' {
 				return '${obj}.trim_space()'

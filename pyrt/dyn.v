@@ -126,6 +126,13 @@ pub fn has(v Value, item Value) bool {
 	return contains(v, item) or { panic(err) }
 }
 
+// remove_value deletes the first Python-equal item from a native array of Values.
+pub fn remove_value(mut items []Value, item Value) ! {
+	index := list_search(items, item, 0, items.len)
+	if index < 0 { return raise('ValueError', 'list.remove(x): x not in list') }
+	items.delete(index)
+}
+
 // to_int gives a runtime value the int type its context declares, raising TypeError otherwise.
 pub fn to_int(v Value) int {
 	return int(as_int(v) or { panic(err) })

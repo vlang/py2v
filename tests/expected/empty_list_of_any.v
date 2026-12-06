@@ -6,7 +6,16 @@ type Any = pyrt.Value
 
 pub struct Stack {
 pub mut:
-	items []Any
+	items          []Any
+	py2v_identity1 []u8 = [u8(0)]
+}
+
+pub fn (a Stack) py2v_equal1(b Stack) bool {
+	return a.py2v_identity1.data == b.py2v_identity1.data
+}
+
+pub fn (a Stack) == (b Stack) bool {
+	return a.py2v_equal1(b)
 }
 
 fn (mut self Stack) init() {

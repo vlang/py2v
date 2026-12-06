@@ -12,7 +12,16 @@ type Any = pyrt.Value
 
 pub struct Wrapper {
 pub mut:
-	value Any
+	value          Any
+	py2v_identity1 []u8 = [u8(0)]
+}
+
+pub fn (a Wrapper) py2v_equal1(b Wrapper) bool {
+	return a.py2v_identity1.data == b.py2v_identity1.data
+}
+
+pub fn (a Wrapper) == (b Wrapper) bool {
+	return a.py2v_equal1(b)
 }
 
 fn from_context_py(value Any) !string {
