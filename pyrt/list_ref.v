@@ -172,7 +172,10 @@ pub fn list_ref_assign_slice_step[T](replacement []T, list &ListRef[T], start in
 	if indices.len != replacement.len {
 		panic('attempt to assign sequence of size ${replacement.len} to extended slice of size ${indices.len}')
 	}
-	for i, index in indices { list.items[index] = replacement[i] }
+	// V master (2026-12) rejects a write through the immutable reference otherwise; the list is shared on purpose.
+	for i, index in indices {
+		unsafe { list.items[index] = replacement[i] }
+	}
 }
 
 // len returns the current shared descriptor's length.
