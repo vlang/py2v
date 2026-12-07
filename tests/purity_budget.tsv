@@ -198,6 +198,8 @@ pkg_call_defaults/consumer/use.v	1
 pkg_type_only/acyclic/consumer.v	1
 pkg_type_only/cycle_b/consumer.v	1
 pkg_type_only/model/frozen.v	2
+print_fidelity_inline_results.v	6
+print_fidelity_shared_tuple.v	10
 quoted_annotation_subscript.v	1
 re_module.v	8
 re_runtime.v	6

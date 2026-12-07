@@ -4,13 +4,13 @@ import math
 import math.big as py2v_big
 
 fn show(price f64, count int, name string) string {
-	return '${py2v_format(name, '', '<', '', false, 8, '', -1, '')}|${py2v_format(count, '', '>', '', false, 5, '', -1, '')}|${py2v_format(price, '', '>', '', false, 10, ',', 2, 'f')}'
+	return '${py2v_format1(name, '', '<', '', false, 8, '', -1, '')}|${py2v_format1(count, '', '>', '', false, 5, '', -1, '')}|${py2v_format1(price, '', '>', '', false, 10, ',', 2, 'f')}'
 }
 
-// py2v_format formats x as Python's format(x, spec) does, from the spec fields
+// py2v_format1 formats x as Python's format(x, spec) does, from the spec fields
 // py2v parsed: fill, align ('' for the default), sign, the 0 flag, width,
 // grouping separator, precision (-1 when absent) and type.
-fn py2v_format[T](x T, fill string, align string, sign string, zero bool, width int, group string, prec int, typ string) string {
+fn py2v_format1[T](x T, fill string, align string, sign string, zero bool, width int, group string, prec int, typ string) string {
 	mut body := ''
 	mut numeric := true
 	$if T is rune {
@@ -18,7 +18,7 @@ fn py2v_format[T](x T, fill string, align string, sign string, zero bool, width 
 		body = if prec == 0 { '' } else { x.str() }
 	} $else $if T is $int {
 		if typ in ['e', 'E', 'f', 'F', 'g', 'G', '%'] {
-			body = py2v_format_float(f64(x), sign, prec, typ)
+			body = py2v_format_float1(f64(x), sign, prec, typ)
 		} else {
 			mut neg := false
 			mut mag := u64(0)
@@ -42,7 +42,7 @@ fn py2v_format[T](x T, fill string, align string, sign string, zero bool, width 
 		if typ !in ['e', 'E', 'f', 'F', 'g', 'G', '%'] {
 			return '${x}'
 		}
-		body = py2v_format_float(f64(x), sign, prec, typ)
+		body = py2v_format_float1(f64(x), sign, prec, typ)
 	} $else $if T is string {
 		numeric = false
 		body = if prec >= 0 { x.runes()#[..prec].string() } else { x }
@@ -92,7 +92,7 @@ fn py2v_format[T](x T, fill string, align string, sign string, zero bool, width 
 }
 
 // Round the exact binary64 decimal expansion to the requested number of places.
-fn py2v_format_float(x f64, sign string, prec int, typ string) string {
+fn py2v_format_float1(x f64, sign string, prec int, typ string) string {
 	value := if typ == '%' { x * 100.0 } else { x }
 	bits := math.f64_bits(value)
 	biased := int((bits >> 52) & 0x7ff)
@@ -129,8 +129,8 @@ fn py2v_format_float(x f64, sign string, prec int, typ string) string {
 	}
 	p := if prec >= 0 { prec } else { 6 }
 	if typ in ['f', 'F', '%'] {
-		fixed := py2v_format_round(digits, digits.len - scale + p)
-		return prefix + py2v_format_point(fixed, fixed.len - p) + suffix
+		fixed := py2v_format_round1(digits, digits.len - scale + p)
+		return prefix + py2v_format_point1(fixed, fixed.len - p) + suffix
 	}
 	general := typ in ['g', 'G']
 	significant := if general && p == 0 {
@@ -141,23 +141,23 @@ fn py2v_format_float(x f64, sign string, prec int, typ string) string {
 		p + 1
 	}
 	mut exponent := digits.len - scale - 1
-	mut rounded := py2v_format_round(digits, significant)
+	mut rounded := py2v_format_round1(digits, significant)
 	if rounded.len > significant {
 		exponent++
 		rounded = rounded[..significant]
 	}
 	if general && exponent >= -4 && exponent < significant {
-		return prefix + py2v_format_trim(py2v_format_point(rounded, exponent + 1))
+		return prefix + py2v_format_trim1(py2v_format_point1(rounded, exponent + 1))
 	}
-	mantissa := py2v_format_point(rounded, 1)
+	mantissa := py2v_format_point1(rounded, 1)
 	marker := if upper { 'E' } else { 'e' }
 	exp_sign := if exponent < 0 { '-' } else { '+' }
 	exp_digits := (if exponent < 0 { -exponent } else { exponent }).str()
-	return prefix + (if general { py2v_format_trim(mantissa) } else { mantissa }) +
+	return prefix + (if general { py2v_format_trim1(mantissa) } else { mantissa }) +
 		marker + exp_sign + '0'.repeat(2 - exp_digits.len) + exp_digits
 }
 
-fn py2v_format_round(digits string, keep int) string {
+fn py2v_format_round1(digits string, keep int) string {
 	if keep >= digits.len {
 		return digits + '0'.repeat(keep - digits.len)
 	}
@@ -174,7 +174,7 @@ fn py2v_format_round(digits string, keep int) string {
 	return kept
 }
 
-fn py2v_format_point(digits string, point int) string {
+fn py2v_format_point1(digits string, point int) string {
 	if point <= 0 {
 		return '0.' + '0'.repeat(-point) + digits
 	}
@@ -184,7 +184,7 @@ fn py2v_format_point(digits string, point int) string {
 	return digits[..point] + '.' + digits[point..]
 }
 
-fn py2v_format_trim(value string) string {
+fn py2v_format_trim1(value string) string {
 	return if value.contains('.') { value.trim_right('0').trim_right('.') } else { value }
 }
 
@@ -197,10 +197,10 @@ fn main() {
 	n := 1234567
 	neg := -42
 	word := 'héllo'
-	println('${py2v_format(tie, '', '', '', false, 0, '', 2, 'f')} ${py2v_format(half, '', '', '', false, 0, '', 0, 'f')} ${py2v_format(big, '', '', '', false, 0, '', 2, 'f')} ${py2v_format(small, '', '', '', false, 0, '', 1, 'f')}')
-	println('${py2v_format(ratio, '', '', '', false, 0, '', 1, '%')} ${py2v_format(ratio, '', '', '+', false, 0, '', 0, '%')} ${py2v_format(n, '', '', '', false, 0, '', -1, 'g')} ${py2v_format(ratio, '', '', '', false, 0, '', 3, 'e')} ${py2v_format(n, '', '', '', false, 0, ',', 0, 'f')}')
-	println('[${py2v_format(half, '', '', '+', true, 8, '', 2, 'f')}] [${py2v_format(half, '*', '^', '', false, 9, '', 1, 'f')}] [${py2v_format(half, '', '<', '', false, 7, '', 1, 'f')}] [${py2v_format(half, '', '=', '+', false, 9, '', 1, 'f')}]')
-	println('${py2v_format(n, '', '', '', false, 0, ',', -1, '')} ${py2v_format(n, '', '', '+', false, 0, ',', -1, '')} ${py2v_format(n, '', '', '', false, 0, '_', -1, '')} ${py2v_format(neg, '', '', '', true, 5, '', -1, 'd')} ${py2v_format(neg, '', '>', '', false, 6, '', -1, '')} ${py2v_format(7, '', '', '', true, 3, '', -1, 'd')} ${py2v_format(neg, '', '', '+', false, 0, '', -1, 'd')}')
-	println('[${py2v_format(word, '', '>', '', false, 8, '', -1, '')}] [${py2v_format(word, '', '^', '', false, 9, '', -1, '')}] [${py2v_format(word, '*', '<', '', false, 7, '', -1, '')}] [${py2v_format(word, '', '', '', false, 0, '', 3, 's')}]')
+	println('${py2v_format1(tie, '', '', '', false, 0, '', 2, 'f')} ${py2v_format1(half, '', '', '', false, 0, '', 0, 'f')} ${py2v_format1(big, '', '', '', false, 0, '', 2, 'f')} ${py2v_format1(small, '', '', '', false, 0, '', 1, 'f')}')
+	println('${py2v_format1(ratio, '', '', '', false, 0, '', 1, '%')} ${py2v_format1(ratio, '', '', '+', false, 0, '', 0, '%')} ${py2v_format1(n, '', '', '', false, 0, '', -1, 'g')} ${py2v_format1(ratio, '', '', '', false, 0, '', 3, 'e')} ${py2v_format1(n, '', '', '', false, 0, ',', 0, 'f')}')
+	println('[${py2v_format1(half, '', '', '+', true, 8, '', 2, 'f')}] [${py2v_format1(half, '*', '^', '', false, 9, '', 1, 'f')}] [${py2v_format1(half, '', '<', '', false, 7, '', 1, 'f')}] [${py2v_format1(half, '', '=', '+', false, 9, '', 1, 'f')}]')
+	println('${py2v_format1(n, '', '', '', false, 0, ',', -1, '')} ${py2v_format1(n, '', '', '+', false, 0, ',', -1, '')} ${py2v_format1(n, '', '', '', false, 0, '_', -1, '')} ${py2v_format1(neg, '', '', '', true, 5, '', -1, 'd')} ${py2v_format1(neg, '', '>', '', false, 6, '', -1, '')} ${py2v_format1(7, '', '', '', true, 3, '', -1, 'd')} ${py2v_format1(neg, '', '', '+', false, 0, '', -1, 'd')}')
+	println('[${py2v_format1(word, '', '>', '', false, 8, '', -1, '')}] [${py2v_format1(word, '', '^', '', false, 9, '', -1, '')}] [${py2v_format1(word, '*', '<', '', false, 7, '', -1, '')}] [${py2v_format1(word, '', '', '', false, 0, '', 3, 's')}]')
 	println(show(1234.5, 3, 'apples'))
 }
