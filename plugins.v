@@ -385,6 +385,20 @@ fn visit_int(mut t VTranspiler, node Call, args []string) (string, bool) {
 	return 'int(${args[0]})', true
 }
 
+// is_float_text_field reports whether `expr` is an f-string of one field with a
+// lowercase `e`, `f` or `g` type and at most a sign and a precision: text that
+// Python's float() reads and V's lenient `.f64()` reads to the same value.
+fn is_float_text_field(expr Expr) bool {
+	if expr !is JoinedStr || (expr as JoinedStr).values.len != 1 {
+		return false
+	}
+	field := (expr as JoinedStr).values[0]
+	spec := if field is FormattedValue { fstring_constant_spec(field) or { '' } } else { '' }
+	body := if spec.len > 0 && spec[0] in [`+`, `-`] { spec[1..] } else { spec }
+	return body.len > 0 && body[body.len - 1] in [`e`, `f`, `g`] && (body.len == 1
+		|| (body.len > 2 && body[0] == `.` && body[1..body.len - 1].bytes().all(it.is_digit())))
+}
+
 // Handle float() call
 fn visit_float(node Call, args []string) (string, bool) {
 	if args.len == 0 {
@@ -399,7 +413,7 @@ fn visit_float(node Call, args []string) (string, bool) {
 			}
 		}
 		ann := get_v_annotation(node.args[0])
-		if ann == 'string' {
+		if ann == 'string' || is_float_text_field(node.args[0]) {
 			return '${as_receiver(args[0])}.f64()', true
 		}
 	}
