@@ -5935,7 +5935,7 @@ def _runtime_call(name: str, args: List[ast.expr], like: ast.AST) -> ast.expr:
             ast.copy_location(part, like)
     result_types = {"length": "int", "truth": "bool", "truth_option": "bool", "instance_truth": "bool", "truth_length": "bool", "eq": "bool", "has": "bool", "is_none": "bool",
                     "str": "string", "object_identity": "int", "same_object": "bool",
-                    "to_int": "int", "to_float": "float",
+                    "to_int": "int", "to_exact_int": "int", "to_float": "float",
                     "to_str": "string", "type_name": "string", "to_bool": "bool", "elements": "list[Any]",
                     "unpack": "list[Any]"}
     call._runtime_annotation = result_types.get(name, "")
@@ -6519,6 +6519,8 @@ def _lower_dynamic_values(tree: ast.Module, table: Optional[symbols.SymbolTable]
             return "optional_string"
         if typ["k"] == "str":
             return "require_text"
+        if typ["k"] == "int":
+            return "require_int"
         return ""
 
     optional_text_bindings = {
@@ -6583,7 +6585,14 @@ def _lower_dynamic_values(tree: ast.Module, table: Optional[symbols.SymbolTable]
             return []
         return [(p["name"], parameter_converter(p["declared"])) for p in entry["data"]["params"]]
 
-    def checked_argument(arg: ast.expr, converter: str) -> ast.expr:
+    def checked_argument(arg: ast.expr, converter: str, own: bool = False) -> ast.expr:
+        if own and converter in ("require_text", "require_int") and dynamic(arg):
+            # A runtime value at a parameter this file declares `int` or `str`: Python's
+            # value when it is one, the runtime's TypeError when it is not.
+            converted = _runtime_call("to_str" if converter == "require_text" else "to_exact_int",
+                                      [arg], arg)
+            converted._dynamic = False
+            return converted
         if converter in ("string_sequence", "joined_string_sequence", "optional_string") and dynamic(arg):
             parameter = converter.replace("_", " ")
             return unsupported_argument(arg, f"boxed value for {parameter} may have a different Python type")
@@ -6623,6 +6632,12 @@ def _lower_dynamic_values(tree: ast.Module, table: Optional[symbols.SymbolTable]
         binding_id = getattr(target, "_binding", None)
         if binding_id is not None:
             assignments.append((node, target, binding_id))
+    # Dicts written out with text keys only, bound once: V declares them `map[string]T`.
+    text_key_dicts = {
+        binding_id for node, _, binding_id in assignments
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Dict) and node.value.keys
+        and not table.bindings[binding_id].rebound
+        and all(isinstance(k, ast.Constant) and isinstance(k.value, str) for k in node.value.keys)}
     for node, target, binding_id in sorted(assignments, key=lambda item: (
             item[1].lineno, item[1].col_offset)):
         binding = table.bindings[binding_id]
@@ -7213,6 +7228,13 @@ def _lower_dynamic_values(tree: ast.Module, table: Optional[symbols.SymbolTable]
             if (isinstance(node.ctx, ast.Load) and isinstance(node.slice, ast.Tuple)
                     and any(isinstance(axis, ast.Slice) for axis in node.slice.elts)):
                 return node  # keep the backend's explicit multi-axis refusal
+            if (isinstance(node.value, ast.Name) and not dynamic(node.value)
+                    and getattr(node.value, "_binding", None) in text_key_dicts
+                    and isinstance(node.slice, ast.expr) and dynamic(node.slice)):
+                # A runtime value as the key of such a dict: Python's lookup when it is text.
+                node.slice = _runtime_call("to_str", [node.slice], node.slice)
+                node.slice._dynamic = False
+                return node
             if (isinstance(node.ctx, ast.Load) and dynamic(node.value)
                     and not isinstance(node.slice, ast.Slice)):
                 return _runtime_call("item_at", [node.value, boxed(node.slice)], node)
@@ -7601,11 +7623,12 @@ def _lower_dynamic_values(tree: ast.Module, table: Optional[symbols.SymbolTable]
                 return _runtime_call("truth", [node.args[0]], node)
             if not any(isinstance(arg, ast.Starred) for arg in node.args):
                 params = call_parameters(node.func)
+                own = getattr(node.func, "_binding", None) in typed_parameters
                 for i, (_, converter) in enumerate(params[:len(node.args)]):
-                    node.args[i] = checked_argument(node.args[i], converter)
+                    node.args[i] = checked_argument(node.args[i], converter, own)
                 by_name = dict(params)
                 for kw in node.keywords:
-                    kw.value = checked_argument(kw.value, by_name.get(kw.arg, ""))
+                    kw.value = checked_argument(kw.value, by_name.get(kw.arg, ""), own)
             return node
 
         def visit_For(self, node: ast.For) -> ast.AST:
@@ -10510,6 +10533,37 @@ def _declare_block_locals(tree: ast.Module, table: Optional[symbols.SymbolTable]
     return lifted_lists
 
 
+def _declared_list_returns(tree: ast.Module) -> Dict[int, str]:
+    """The names a function returns as they are (`return out`) under its declared `list[T]`.
+
+    Only element types that V cannot fill silently from another Python type (a `float`
+    list takes an int literal) and prints as Python does (not `bool`, classes or tuples
+    of text) are used: `int`, `str`, lists of one of them, and tuples of `int`.
+    A name returned under two different declarations is left out."""
+    found: Dict[int, set] = {}
+    for fn in ast.walk(tree):
+        if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) or fn.returns is None:
+            continue
+        text = _unparse_expr(fn.returns)
+        head, _, element = text.partition("[")
+        words = element.translate(str.maketrans("[],", "   ")).split()
+        if (head not in ("list", "List") or not element.endswith("]") or not (
+                set(words) in ({"int"}, {"str"}, {"list", "int"}, {"list", "str"})
+                or words[:1] == ["tuple"] and set(words[1:]) == {"int"})):
+            continue
+        pending = list(ast.iter_child_nodes(fn))
+        while pending:
+            node = pending.pop()
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+                continue
+            if isinstance(node, ast.Return) and isinstance(node.value, ast.Name):
+                binding_id = getattr(node.value, "_binding", None)
+                if binding_id is not None:
+                    found.setdefault(binding_id, set()).add(text)
+            pending.extend(ast.iter_child_nodes(node))
+    return {b: next(iter(texts)) for b, texts in found.items() if len(texts) == 1}
+
+
 def _declare_inferred_containers(tree: ast.Module, table: Optional[symbols.SymbolTable],
                                  facts: Optional[infer.TypeFacts]) -> set:
     """Give `x = []` and `x = {}` the element types that the writes to `x` show.
@@ -10524,6 +10578,7 @@ def _declare_inferred_containers(tree: ast.Module, table: Optional[symbols.Symbo
     inferred = {b["id"]: b for b in facts.bindings}
     field_text = _empty_field_annotations(tree, facts)
     any_lists: set = set()
+    returned_as = _declared_list_returns(tree)
 
     def annotated(stmt: ast.stmt) -> ast.stmt:
         if id(stmt) in field_text:
@@ -10561,8 +10616,10 @@ def _declare_inferred_containers(tree: ast.Module, table: Optional[symbols.Symbo
             if isinstance(stmt.value, ast.Dict) or (
                     isinstance(stmt.value, ast.Call) and stmt.value.func.id == "dict"):
                 return stmt  # the backend declares an empty dict itself
-            text = "list[Any]"
-            any_lists.add(binding_id)
+            text = returned_as.get(binding_id, "")
+            if not text:
+                text = "list[Any]"
+                any_lists.add(binding_id)
         annotation = ast.parse(text, mode="eval").body
         new = ast.AnnAssign(target=target, annotation=annotation, value=stmt.value, simple=1)
         ast.copy_location(new, stmt)

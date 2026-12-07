@@ -443,6 +443,11 @@ fn (mut t VTranspiler) native_scalar_text(expr Expr, code string) ?string {
 	if get_expr_annotation(expr) in ['tuple[int, ...]', 'tuple[int, Ellipsis]'] {
 		return '${t.runtime_helper('int_tuple_text')}(${code})'
 	}
+	// A list of int tuples (`[][2]int`): V would print the tuples as lists.
+	if typ.starts_with('[][') && typ.ends_with(']int') && typ.len > 7
+		&& typ[3..typ.len - 4].bytes().all(it.is_digit()) {
+		return '${t.runtime_helper('int_tuple_list_text')}(${code})'
+	}
 	return none
 }
 

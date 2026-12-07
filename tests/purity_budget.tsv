@@ -2,8 +2,8 @@
 # Rows starting with @ bound totals: encoded identifiers in tests/expected, and the size of the runtime library in pyrt/.
 # Lower with `v run tests/purity.vsh -lower`. Raise a line only by hand, with the reason in the pull request.
 @encoded-identifiers	15
-@runtime-lines	12319
-@runtime-public-functions	636
+@runtime-lines	12328
+@runtime-public-functions	637
 @runtime-unsafe	71
 annotation_as_text.v	2
 annotation_syntax.v	1
@@ -39,6 +39,8 @@ dict_local_inferred_writes.v	5
 dict_widen_local.v	5
 dict_widen_reassign.v	4
 divmod_value.v	5
+dyn_sink_key.v	8
+dyn_sink_param.v	10
 dynamic_attribute_store.v	19
 dynamic_attributes.v	23
 dynamic_boxed_bytes.v	6
