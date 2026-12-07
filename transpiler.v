@@ -12348,16 +12348,30 @@ fn (mut t VTranspiler) visit_list_pop(call Call) ?string {
 		&& (receiver_type != '' || call.api == '') {
 		return none
 	}
-	if call.args.len == 1 && t.infer_expr_type(call.args[0]) != 'int' {
+	index_type := if call.args.len == 1 { t.infer_expr_type(call.args[0]) } else { 'int' }
+	if index_type !in ['int', 'bool'] {
 		return none
 	}
 	items := as_receiver(t.visit_expr(receiver))
-	index := if call.args.len == 1 { t.visit_expr(call.args[0]) } else { '-1' }
-	if checked {
-		code := '${t.runtime_helper('list_pop_checked')}(mut ${items}, ${index})'
-		return t.checked_builtin_error(code, call, 'IndexError')
+	mut index := if call.args.len == 1 { t.visit_expr(call.args[0]) } else { '-1' }
+	if index_type == 'bool' {
+		index = 'int(${index})' // Python's bool is an index: False is 0, True is 1
 	}
-	return '${t.runtime_helper('list_pop')}(mut ${items}, ${index})'
+	// Name the element type: V loses an inferred generic result inside a larger expression
+	// (`(f(mut xs.items, 0)).str()` printed an address, `[f(mut xs, 0), 99]` failed in C).
+	element := if receiver_type.starts_with('[]') {
+		receiver_type[2..]
+	} else {
+		receiver_type.all_after('pyrt.ListRef[').trim_string_right(']')
+	}
+	type_args := if is_simple_identifier(element.trim_left('[]').replace('.', '_')) {
+		'[${element}]'
+	} else {
+		''
+	}
+	helper := t.runtime_helper(if checked { 'list_pop_checked' } else { 'list_pop' })
+	code := '${helper}${type_args}(mut ${items}, ${index})'
+	return if checked { t.checked_builtin_error(code, call, 'IndexError') } else { code }
 }
 
 fn (mut t VTranspiler) checked_builtin_error(code string, call Call, class string) string {

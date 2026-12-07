@@ -7,7 +7,7 @@ fn position_py(values []string, target string) !int {
 }
 
 fn remove_at_py(mut values []string, index int) !string {
-	return py2v_list_pop_checked1(mut values, index) or { return pyrt.raise('IndexError', err.msg()) }
+	return py2v_list_pop_checked1[string](mut values, index) or { return pyrt.raise('IndexError', err.msg()) }
 }
 
 fn try_remove_py(mut values []string, index int) !string {

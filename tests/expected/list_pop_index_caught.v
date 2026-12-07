@@ -73,7 +73,7 @@ fn py2v_uncaught_exception1(err IError) {
 }
 
 fn first_py(mut values []int) !int {
-	return py2v_list_pop_checked1(mut values, 0) or { return IError(Py2vErrorIndexError{ data: Py2vErrorData{ args: Py2vErrorArgs{ values: [Py2vErrorArg(err.msg())] } } }) }
+	return py2v_list_pop_checked1[int](mut values, 0) or { return IError(Py2vErrorIndexError{ data: Py2vErrorData{ args: Py2vErrorArgs{ values: [Py2vErrorArg(err.msg())] } } }) }
 }
 
 fn safe_first_py(mut values []int) !int {
@@ -101,7 +101,7 @@ fn take_py(mut values []int, index int) !int {
 	mut item := 0
 	mut py2v_err_2 := ?IError(none)
 	py2v_try_2: for {
-		item = (py2v_list_pop_checked1(mut values, index) or {
+		item = (py2v_list_pop_checked1[int](mut values, index) or {
 			py2v_err_2 = IError(Py2vErrorIndexError{ data: Py2vErrorData{ args: Py2vErrorArgs{ values: [Py2vErrorArg(err.msg())] } } })
 			break py2v_try_2
 		})
@@ -122,7 +122,7 @@ fn take_py(mut values []int, index int) !int {
 fn top_py(mut stack []string) !string {
 	mut py2v_err_3 := ?IError(none)
 	py2v_try_3: for {
-		return py2v_list_pop_checked1(mut stack, -1) or {
+		return py2v_list_pop_checked1[string](mut stack, -1) or {
 			py2v_err_3 = IError(Py2vErrorIndexError{ data: Py2vErrorData{ args: Py2vErrorArgs{ values: [Py2vErrorArg(err.msg())] } } })
 			break py2v_try_3
 		}

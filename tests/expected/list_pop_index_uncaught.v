@@ -1,9 +1,9 @@
 module main
 
 fn take_three(mut values []int) int {
-	first := py2v_list_pop1(mut values, 0)
-	second := py2v_list_pop1(mut values, 0)
-	third := py2v_list_pop1(mut values, 0)
+	first := py2v_list_pop1[int](mut values, 0)
+	second := py2v_list_pop1[int](mut values, 0)
+	third := py2v_list_pop1[int](mut values, 0)
 	return int(first + second) + third
 }
 

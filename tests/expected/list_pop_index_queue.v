@@ -4,7 +4,7 @@ fn drain(start int) int {
 	mut queue := [start]
 	mut seen := 0
 	for queue.len > 0 {
-		node := py2v_list_pop1(mut queue, 0)
+		node := py2v_list_pop1[int](mut queue, 0)
 		seen = py2v_integer_add1(seen, 1, 'list_pop_index_queue.py:6', 'addition')
 		if node < 3 {
 			queue << node + 1
@@ -19,7 +19,7 @@ fn bfs(graph map[int][]int, start int) []int {
 	visited[start] = true
 	mut queue := [start]
 	for queue.len > 0 {
-		node := py2v_list_pop1(mut queue, 0)
+		node := py2v_list_pop1[int](mut queue, 0)
 		order << node
 		for neighbor in graph[node] {
 			if !visited[neighbor] {

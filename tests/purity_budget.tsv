@@ -159,6 +159,7 @@ list_name_alias.v	2
 list_nested_paths.v	9
 list_pop_index_caught_runtime.v	5
 list_pop_index_forms.v	6
+list_pop_index_regressions.v	11
 list_reference_ops.v	8
 list_return_alias.v	2
 list_scoped_refusal.v	1
