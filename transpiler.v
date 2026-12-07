@@ -1233,6 +1233,22 @@ fn (mut t VTranspiler) integer_helper_declaration(kind string, name string) stri
 	return int(f64(whole) > other) - int(f64(whole) < other)
 }"
 		}
+		'numeric_compare' {
+			by_float := t.runtime_helper_name('numeric_compare_float')
+			by_int := t.runtime_helper_name('numeric_compare_int')
+			return 'fn ${name}(a Py2vNumber, b Py2vNumber) int {\n\treturn match b {\n' +
+				'\t\tf64 { ${by_float}(a, b) }\n\t\tint { ${by_int}(a, b) }\n\t}\n}'
+		}
+		'numeric_extreme' {
+			return 'fn ${name}(values []Py2vNumber, want int) Py2vNumber {\n' +
+				'\tmut best := values[0]\n\tfor value in values[1..] {\n' +
+				'\t\tif ${t.runtime_helper_name('numeric_compare')}(value, best) == want { best = value }\n' +
+				'\t}\n\treturn best\n}'
+		}
+		'numeric_as_int' {
+			return 'fn (value Py2vNumber) as_int() int {\n' +
+				'\treturn match value {\n\t\tf64 { int(value) }\n\t\tint { value }\n\t}\n}'
+		}
 		'numeric_compare_from_float' {
 			compare := t.runtime_helper_name('numeric_compare_float')
 			return 'fn ${name}(left f64, right Py2vNumber) int {\n\treturn ${compare}(right, left)\n}'
@@ -3983,7 +3999,8 @@ pub fn (mut t VTranspiler) visit_function_def(node FunctionDef) string {
 		}
 		last := node.body.last() as Return
 		if value := last.value {
-			if value is Call && t.sum_may_return_integer_zero(value) {
+			if value is Call && (t.sum_may_return_integer_zero(value)
+				|| t.extreme_choice(value) == 'number') {
 				t.numeric_scalar_results[node.name] = true
 			}
 			array_binding := t.sum_result_array_binding(node.body, *value)
@@ -10308,6 +10325,9 @@ pub fn (mut t VTranspiler) visit_compare(node Compare) string {
 		if rt == 'Py2vNumber' && lt in ['int', 'i64'] {
 			return t.numeric_int_comparison(right, left, reverse_comparison(op))
 		}
+		if lt == 'Py2vNumber' && rt == 'Py2vNumber' {
+			return numeric_comparison_result('${t.numeric_compare_helper()}(${left}, ${right})', op)
+		}
 	}
 	if op in ['==', '!='] {
 		text := if right == 'none' && t.is_plain_text_parameter(node.left) {
@@ -13392,6 +13412,15 @@ fn (mut t VTranspiler) numeric_float_comparison(left string, right string, op st
 	return numeric_comparison_result('${helper}(${left}, ${right})', op)
 }
 
+// numeric_compare_helper orders two Py2vNumber values exactly, as Python orders int and float.
+fn (mut t VTranspiler) numeric_compare_helper() string {
+	t.add_using('math')
+	for kind in ['numeric_choice', 'float_text', 'numeric_compare_float', 'numeric_compare_int'] {
+		t.runtime_helper(kind)
+	}
+	return t.runtime_helper('numeric_compare')
+}
+
 fn (mut t VTranspiler) numeric_int_comparison(number string, integer string, op string) string {
 	t.add_using('math')
 	t.runtime_helper('numeric_compare_float')
@@ -15802,6 +15831,7 @@ fn (mut t VTranspiler) infer_expr_type(expr Expr) string {
 					return 'Py2vNumber'
 				}
 				if t.sum_may_return_integer_zero(expr) { return 'Py2vNumber' }
+				if t.extreme_choice(expr) == 'number' { return 'Py2vNumber' }
 				if expr.func.id == 'sum' && expr.args.len > 0 && 'sum' !in t.module_functions
 					&& !t.is_bound_in_scope('sum') {
 					kind := python_numeric_arg_list_kind(t, expr.args[0])
