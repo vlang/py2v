@@ -631,7 +631,8 @@ pub fn (mut t VTranspiler) visit_module(node Module) string {
 	if t.module_name in ['', 'main'] {
 		for stmt in hoisted_body {
 			if stmt is FunctionDef {
-				if stmt.name in signatures && recursive_int_result(stmt) {
+				if stmt.name in signatures && (recursive_int_result(stmt)
+					|| (bindings['round'] == 0 && bindings['__round__'] == 0 && round_int_result(stmt))) {
 					t.recursive_int_results[stmt.name] = true
 					continue
 				}
@@ -1194,9 +1195,11 @@ fn (mut t VTranspiler) integer_helper_declaration(kind string, name string) stri
 				'\treturn Py2vNumber(a.as_float() ${op} b.as_float())\n}'
 		}
 		'numeric_round_sig' {
+			float := t.runtime_helper_name('round_float')
+			integer := t.runtime_helper_name('round_int')
 			return 'fn ${name}(value Py2vNumber, digits int) Py2vNumber {\n' +
-				'\tif value is int { return value }\n' +
-				'\treturn Py2vNumber(math.round_sig(value as f64, digits))\n}'
+				'\treturn match value {\n\t\tf64 { Py2vNumber(${float}(value, digits)) }\n' +
+				'\t\tint { Py2vNumber(${integer}(value, digits)) }\n\t}\n}'
 		}
 		'numeric_type_name' {
 			return 'fn ${name}(value Py2vNumber) string {\n' +
@@ -1399,6 +1402,60 @@ fn (mut t VTranspiler) runtime_helper_declaration(kind string) string {
 	trailing := if values.len == 1 { ',' } else { '' }
 	return '(' + items.join(', ') + trailing + ')'
 }"
+		}
+		'tuple_text' {
+			// a Python tuple held as a V array: Python's text of each item, in parentheses
+			'fn ${name}[T](values []T) string {\n\tmut items := []pyrt.Value{cap: values.len}\n' +
+				'\tfor value in values {\n\t\titems << pyrt.box(value)\n\t}\n' +
+				'\treturn pyrt.str(pyrt.tuple_of(...items))\n}'
+		}
+		'round_int', 'round_float' {
+			// CPython's round(x, n): ints and the exact binary value of floats, half to even
+			if kind == 'round_int' {
+				'fn ${name}(x i64, digits int) int {' + r"
+	if digits >= 0 {
+		return int(x)
+	}
+	if digits < -18 {
+		if digits == -19 && (x > 5000000000000000000 || x < -5000000000000000000) {
+			OVERFLOW('round', 'rounding')
+		}
+		return 0
+	}
+	mut unit := i64(1)
+	for step := digits; step < 0; step++ {
+		unit *= 10
+	}
+	mut quotient := x / unit
+	twice := 2 * math.abs(x - quotient * unit)
+	if twice > unit || (twice == unit && quotient % 2 != 0) {
+		quotient += if x < 0 { -1 } else { 1 }
+	}
+	return PRODUCT(int(quotient), int(unit), 'round', 'rounding')
+}".replace('OVERFLOW', t.runtime_helper_name('integer_overflow')).replace('PRODUCT',
+					t.runtime_helper_name('integer_mul'))
+			} else {
+				'fn ${name}(x f64, digits int) f64 {' + r"
+	if math.is_nan(x) || math.is_inf(x, 0) || digits > 323 {
+		return x
+	}
+	scale := math.pow(10, digits)
+	y := x * scale
+	if digits >= 0 && digits <= 22 && math.abs(y) < 4503599627370496.0
+		&& math.abs(y - math.floor(y) - 0.5) > math.abs(y) * 1e-15 {
+		return math.round_to_even(y) / scale // far from a tie: rounding y rounds x * 10 ** n
+	}
+	if digits >= 0 {
+		return py2v_format_float(x, '-', digits, 'f').f64()
+	}
+	places := if digits < -330 { -330 } else { digits }
+	exact := py2v_format_float(math.abs(x), '-', 1074, 'f')
+	point := exact.index('.') or { exact.len }
+	kept := py2v_format_round(exact.replace('.', ''), point + places)
+	sign := if math.signbit(x) { '-' } else { '' }
+	return (sign + kept + '0'.repeat(-places)).f64()
+}"
+			}
 		}
 		'string_index' {
 			'fn ${name}(value string, index i64, index_error ?IError) !string {\n' + r"
@@ -10736,6 +10793,10 @@ fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type
 		value := t.visit_expr(original.args[0])
 		return t.unsupported_site('annotated_call', reason, value)
 	}
+	if original.api == '__py2v__.tuple_text' && original.args.len == 1 {
+		t.add_using('pyrt')
+		return '${t.runtime_helper('tuple_text')}(${t.visit_expr(original.args[0])})'
+	}
 	if original.api == '__py2v__.text_length' && original.args.len == 1 {
 		return '${as_receiver(t.visit_expr(original.args[0]))}.len_utf8()'
 	}
@@ -13171,6 +13232,22 @@ fn recursive_int_result(node FunctionDef) bool {
 		}
 	}
 	return false
+}
+
+// round(x) returns an int whatever the annotation says, so a `-> float`
+// function whose one return is such a call returns an int.
+fn round_int_result(node FunctionDef) bool {
+	annotation := node.returns or { return false }
+	typ := *annotation
+	if typ !is Name || typ.id != 'float' || node.is_class_method || node.is_generator
+		|| node.body.len == 0 || body_has_direct_return_value(node.body[..node.body.len - 1]) {
+		return false
+	}
+	last := node.body.last()
+	value := if last is Return { last.value or { return false } } else { return false }
+	call := *value
+	return call is Call && call.func is Name && call.func.id == 'round' && call.args.len == 1
+		&& call.args[0] !is Starred && call.keywords.len == 0
 }
 
 fn integer_arg_annotation(arg Arg) bool {

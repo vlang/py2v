@@ -492,12 +492,9 @@ fn visit_abs(args []string) (string, bool, string) {
 	return 'math.abs(${args[0]})', true, 'math'
 }
 
-// Handle round() call
+// Handle round() call: one argument gives an int, ties to even.
 fn visit_round(args []string) (string, bool, string) {
-	if args.len >= 2 {
-		return 'math.round_sig(${args[0]}, ${args[1]})', true, 'math'
-	}
-	return 'math.round(${args[0]})', true, 'math'
+	return 'int(math.round_to_even(f64(${args[0]})))', true, 'math'
 }
 
 // Handle pow() call
@@ -2114,15 +2111,24 @@ fn dispatch_builtin_impl(mut t VTranspiler, fname string, node Call, args []stri
 			return DispatchResult{code, handled, using}
 		}
 		'round' {
-			if node.args.len == 2 && node.keywords.len == 0
-				&& t.infer_expr_type(node.args[0]) == 'Py2vNumber' {
-				if digits := literal_signed_integer(node.args[1]) {
-					if digits >= 0 && digits <= 16 {
-						return DispatchResult{'${t.runtime_helper('numeric_round_sig')}(${args[0]}, ${args[1]})', true, 'math'}
-					}
+			// round(x, n) rounds the exact value half to even, as CPython does.
+			mut digits := if node.args.len == 2 && node.keywords.len == 0 { args[1] } else { '' }
+			if node.args.len == 1 && node.keywords.len == 1
+				&& (node.keywords[0].arg or { '' }) == 'ndigits' {
+				digits = t.visit_expr(node.keywords[0].value)
+			}
+			if digits != '' {
+				t.uses_py2v_format = true
+				t.add_using('math.big as py2v_big')
+				t.require_integer_helper('mul')
+				typ := t.infer_expr_type(node.args[0])
+				kind := if is_v_int_type(typ) { 'round_int' } else { 'round_float' }
+				mut helper := t.runtime_helper(kind)
+				if typ == 'Py2vNumber' {
+					t.runtime_helper('round_int')
+					helper = t.runtime_helper('numeric_round_sig')
 				}
-				return DispatchResult{t.unsupported_site('numeric_round_digits',
-					'tagged numeric round needs proven nonnegative decimal digits', ''), true, ''}
+				return DispatchResult{'${helper}(${args[0]}, ${digits})', true, 'math'}
 			}
 			if node.args.len == 1 && node.keywords.len == 0 {
 				typ := t.infer_expr_type(node.args[0])

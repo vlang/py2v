@@ -906,6 +906,29 @@ def lower(tree, chosen, runtime_call):
         out._ref_items = True
         return out
 
+    def holds_ref(node):
+        # an array or map holding shared lists, which V would print in its own debug form
+        typ = getattr(node, '_ref_vtype', '')
+        return 'pyrt.ListRef[' in typ and not typ.startswith('&pyrt.ListRef[') and id(node) in chosen.nodes
+
+    def text(node):
+        return ref_text(node) if ref(node) else holds_text(node) if holds_ref(node) else node
+
+    def holds_text(node):
+        root = chosen.find(chosen.nodes[id(node)])
+        slot, seen = chosen.slots.get(root), {root}
+        while slot is not None and slot not in seen:
+            if 'tuple_of' in chosen.kinds[slot]:
+                raise chosen.unsupported('py2v: a tuple inside a container of shared lists cannot be printed', node)
+            seen.add(slot)
+            slot = chosen.slots.get(slot)
+        if 'tuple_of' not in chosen.kinds[root]:
+            return runtime_call('str', [runtime_call('box', [node], node)], node)
+        call = runtime_call('str', [node], node)
+        call._api = '__py2v__.tuple_text'
+        call._dynamic = False
+        return call
+
     def ref_text(node):
         type_id = getattr(node, '_type', None)
         typ = chosen.facts.types[type_id] if type_id is not None else {}
@@ -1063,10 +1086,12 @@ def lower(tree, chosen, runtime_call):
                     return wrap(node, node)
             if isinstance(node.func, ast.Name) and getattr(node.func, '_binding', None) is None:
                 name = node.func.id
-                if name in ('str', 'repr') and len(node.args) == 1 and not node.keywords and ref(node.args[0]):
-                    return ref_text(node.args[0])
+                if name in ('str', 'repr') and len(node.args) == 1 and not node.keywords:
+                    shown = text(node.args[0])
+                    if shown is not node.args[0]:
+                        return shown
                 if name in ('print', 'str'):
-                    node.args = [ref_text(a) if ref(a) else a for a in node.args]
+                    node.args = [text(a) for a in node.args]
                 elif name in ('len', 'sum', 'min', 'max', 'sorted', 'reversed', 'enumerate', 'zip',
                               'list', 'tuple', 'set', 'frozenset', 'all', 'any', 'bool'):
                     if name == 'bool' and node.args and ref(node.args[0]):
@@ -1082,10 +1107,10 @@ def lower(tree, chosen, runtime_call):
 
         def visit_FormattedValue(self, node):
             self.generic_visit(node)
-            if ref(node.value):
+            if ref(node.value) or holds_ref(node.value):
                 if node.conversion == 97 or (node.format_spec is not None and node.format_spec.values):
                     raise chosen.unsupported('py2v: this shared-list format conversion is not supported', node)
-                node.value = ref_text(node.value)
+                node.value = text(node.value)
                 node.conversion = -1
             return node
 
