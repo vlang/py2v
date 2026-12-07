@@ -8,6 +8,7 @@ pub struct VTranspiler {
 mut:
 	wide_members      map[string]bool
 	unsupported_sites map[string]string
+	chr_text_sites    map[string]bool
 	tmp_gen           TmpVarGen
 	usings            []string
 	// Above zero while emitting a match guard or a comprehension whose target is not
@@ -1849,6 +1850,43 @@ fn (mut t VTranspiler) runtime_helper_declaration(kind string) string {
 		return sign + digits[..point] + '.' + digits[point..]
 	} $else {
 		return value.str()
+	}
+}"
+		}
+		'items_text' {
+			'fn ${name}[T](values T) []string {\n' + r"
+	mut items := []string{}
+	$if T is []bool {
+		for value in values {
+			items << if value { 'True' } else { 'False' }
+		}
+	} $else $if T is []f64 || T is []f32 {
+		for value in values {
+			items << " +
+				'${t.runtime_helper_name('float_text')}(value)' + r"
+		}
+	} $else $if T is []int || T is []i64 || T is []u64 || T is []u8 || T is []rune || T is []string {
+		for value in values {
+			items << value.str()
+		}
+	} $else {
+		$compile_error('py2v_unsupported_starred_print: print(*values) needs a list of bool, number or str')
+	}
+	return items
+}"
+		}
+		'truth' {
+			'fn ${name}[T](value T) bool {\n' + r"
+	$if T is bool {
+		return value
+	} $else $if T is rune {
+		return true
+	} $else $if T is $int || T is $float {
+		return value != 0
+	} $else $if T is string || T is $array || T is $map {
+		return value.len > 0
+	} $else {
+		$compile_error('py2v_unsupported_truth_value: all() and any() need bool, number, str, list or dict elements')
 	}
 }"
 		}
@@ -9499,6 +9537,10 @@ pub fn (mut t VTranspiler) visit_binop(node BinOp) string {
 			return t.refuse_wide('line ${node.loc.lineno}: ${op_to_symbol(get_op_type(node.op))} has no proven result within u64')
 		}
 	}
+	if node.op is Add {
+		t.mark_chr_text(*node.left)
+		t.mark_chr_text(*node.right)
+	}
 	left := t.visit_expr(node.left)
 	right_sink := if node.op is Mod && node.left is Constant && node.left.value is string
 		&& node.left.value == '%x' {
@@ -11125,6 +11167,17 @@ fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type
 	mut vargs := []string{}
 	mut list_arg_slots := []int{}
 	declared_params := t.func_param_types[fname] or { []string{} }
+	if node.args.len == 1 && node.func is Attribute {
+		joined := node.args[0]
+		attr := node.func as Attribute
+		if attr.attr == 'join' && attr.value is Constant && attr.value.value is string {
+			if joined is ListComp {
+				t.mark_chr_text(*joined.elt)
+			} else if joined is GeneratorExp {
+				t.mark_chr_text(*joined.elt)
+			}
+		}
+	}
 	for i, arg in node.args {
 		param_type := declared_params[i] or { '' }
 		sink := t.wide_call_argument(node, fname, param_type)
@@ -13069,7 +13122,8 @@ pub fn (mut t VTranspiler) visit_list(node List) string {
 			}
 			element_type = typ
 		}
-		if native {
+		// `arrays.append` builds a new list; it compiles only for parts of one array type.
+		if native || parts.len > 1 {
 			if parts.len == 1 {
 				return '${as_receiver(result)}.clone()'
 			}
@@ -13081,9 +13135,6 @@ pub fn (mut t VTranspiler) visit_list(node List) string {
 		}
 		if !result.starts_with('[') {
 			result = '([]).concat(${result})'
-		}
-		for i := 1; i < parts.len; i++ {
-			result = '(${result}).concat(${parts[i]})'
 		}
 		return result
 	}
@@ -14773,6 +14824,21 @@ fn (mut t VTranspiler) extract_walrus_parts(test Expr) []string {
 // visit_starred emits V code for starred expressions (Starred).
 pub fn (mut t VTranspiler) visit_starred(node Starred) string {
 	return '...${t.visit_expr(node.value)}'
+}
+
+// mark_chr_text records a `chr()` call (`expr`, or a branch of it) that Python joins or adds
+// as a str: it is emitted as `rune(x).str()`, as V does neither with a rune.
+fn (mut t VTranspiler) mark_chr_text(expr Expr) {
+	if expr is IfExp {
+		t.mark_chr_text(*expr.body)
+		t.mark_chr_text(*expr.orelse)
+	} else if expr is Call && expr.func is Name && (expr.func as Name).id == 'chr' {
+		t.chr_text_sites[t.chr_site(expr.loc)] = true
+	}
+}
+
+fn (t &VTranspiler) chr_site(loc Location) string {
+	return '${t.source_file}:${loc.lineno}:${loc.col_offset}'
 }
 
 // prescan_abc_names walks every statement of the module, at any depth, before

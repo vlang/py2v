@@ -1,6 +1,7 @@
 module main
 
 import os
+import arrays
 import pyrt.pathlib
 
 pub struct Box {
@@ -44,7 +45,7 @@ fn main_func() {
 	println([1, 2])
 	println([1, 2].filter(it > 1))
 	println([1, 2])
-	println([[2, 5, 7]].map([it].map(1)))
+	println([[2, 5, 7]].map([arrays.append([a], a_part)].map(1)))
 	println([f].map(it(2, 10)))
 	p := pathlib.new_path('a/b.txt')
 	paths := [pathlib.new_path('x/y.txt')]
