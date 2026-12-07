@@ -15,6 +15,8 @@ mut:
 	// afterwards), a comprehension with a walrus in its filter, or one whose loop
 	// variable is named like the helper. F-string specs are not kept inside them.
 	comp_depth int
+	// Set inside `%`, `//` and unary `-`, which take no Py2vNumber: max()/min() stay native.
+	extreme_native bool
 	// Above zero while emitting the body of a `defer` block.
 	defer_depth int
 	// An uncaught SystemExit must execute pending finally bodies before exiting.
@@ -1236,14 +1238,15 @@ fn (mut t VTranspiler) integer_helper_declaration(kind string, name string) stri
 		'numeric_compare' {
 			by_float := t.runtime_helper_name('numeric_compare_float')
 			by_int := t.runtime_helper_name('numeric_compare_int')
-			return 'fn ${name}(a Py2vNumber, b Py2vNumber) int {\n\treturn match b {\n' +
-				'\t\tf64 { ${by_float}(a, b) }\n\t\tint { ${by_int}(a, b) }\n\t}\n}'
+			return 'fn ${name}(a Py2vNumber, b Py2vNumber) int {\n\treturn match b {\n\t\tf64 { ${by_float}(a, b) }\n\t\tint { ${by_int}(a, b) }\n\t}\n}'
 		}
 		'numeric_extreme' {
-			return 'fn ${name}(values []Py2vNumber, want int) Py2vNumber {\n' +
-				'\tmut best := values[0]\n\tfor value in values[1..] {\n' +
-				'\t\tif ${t.runtime_helper_name('numeric_compare')}(value, best) == want { best = value }\n' +
-				'\t}\n\treturn best\n}'
+			compare := t.runtime_helper_name('numeric_compare')
+			return 'fn ${name}(values []Py2vNumber, want int) Py2vNumber {\n\tmut best := values[0]\n\tfor value in values[1..] {\n\t\tif ${compare}(value, best) == want { best = value }\n\t}\n\treturn best\n}'
+		}
+		'numeric_format' {
+			call := '${t.runtime_helper_name('format')}(x, fill, align, sign, zero, width, group, prec, typ)'
+			return 'fn ${name}(x Py2vNumber, fill string, align string, sign string, zero bool, width int, group string, prec int, typ string) string {\n\treturn match x {\n\t\tf64 { ${call} }\n\t\tint { ${call} }\n\t}\n}'
 		}
 		'numeric_as_int' {
 			return 'fn (value Py2vNumber) as_int() int {\n' +
@@ -5579,7 +5582,11 @@ pub fn (mut t VTranspiler) visit_aug_assign(node AugAssign) string {
 		*node.target
 	}
 	target := t.visit_expr(target_node)
-	val := t.visit_expr(node.value)
+	mut val := t.visit_expr(node.value)
+	if right_type == 'Py2vNumber' && left_type == 'f64' {
+		t.runtime_helper('numeric_as_float')
+		val = '${as_receiver(val)}.as_float()'
+	}
 	mut old := target
 	if native && rhs_can_run_code {
 		old = t.new_tmp('old')
@@ -9461,6 +9468,9 @@ fn mixes_and_or(p int, prec int) bool {
 
 // visit_binop emits V code for a binary operation (BinOp).
 pub fn (mut t VTranspiler) visit_binop(node BinOp) string {
+	saved_native := t.extreme_native
+	t.extreme_native = saved_native || node.op is Mod || node.op is FloorDiv
+	defer { t.extreme_native = saved_native }
 	if t.has_u64_bits(node) || t.has_u64_bits(node.left) || t.has_u64_bits(node.right) {
 		if node.op is BitAnd && (t.word_bound(node.left) != none || t.word_bound(node.right) != none) {
 			return '${t.unsigned_bits(*node.left, v_prec('&'))} & ${t.unsigned_bits(*node.right, v_prec('&'))}'
@@ -10150,6 +10160,9 @@ pub fn (mut t VTranspiler) visit_unaryop(node UnaryOp) string {
 		return t.refuse_wide('line ${node.loc.lineno}: unary ${op_to_symbol(get_unary_op_type(node.op))} needs an enclosing mask')
 	}
 	op := op_to_symbol(get_unary_op_type(node.op))
+	saved_native := t.extreme_native
+	t.extreme_native = saved_native || node.op is USub
+	defer { t.extreme_native = saved_native }
 	operand := t.visit_expr(node.operand)
 	if node.op is USub {
 		typ := t.infer_expr_type(*node.operand)
@@ -11133,9 +11146,16 @@ fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type
 		} else if i < declared_params.len {
 			arg_str = t.integer_boundary(arg, arg_str, declared_params[i])
 		}
-		if param_type in ['Any', 'pyrt.Value'] && t.infer_expr_type(arg) == 'Py2vNumber' {
-			t.add_using('pyrt')
-			arg_str = '${t.runtime_helper('numeric_box')}(${arg_str})'
+		if t.infer_expr_type(arg) == 'Py2vNumber' {
+			math_float := fname.starts_with('math.')
+				&& fname[5..] !in ['factorial', 'isqrt', 'gcd', 'lcm', 'comb', 'perm']
+			if param_type in ['Any', 'pyrt.Value'] || fname == 'pyrt.box' {
+				t.add_using('pyrt')
+				arg_str = '${t.runtime_helper('numeric_box')}(${arg_str})'
+			} else if param_type == 'f64' || math_float {
+				t.runtime_helper('numeric_as_float')
+				arg_str = '${as_receiver(arg_str)}.as_float()'
+			}
 		}
 		if param_type == '[]Py2vNumber' {
 			if arg is List {
@@ -14406,7 +14426,11 @@ pub fn (mut t VTranspiler) visit_joined_str(node JoinedStr) string {
 						t.uses_py2v_format = true
 						t.add_using('math')
 						t.add_using('math.big as py2v_big')
-						inner += '\${${t.runtime_helper_name('format')}(${t.visit_expr(val.value)}, ${args})}'
+						mut format := t.runtime_helper_name('format')
+						if t.infer_expr_type(val.value) == 'Py2vNumber' {
+							format = t.runtime_helper('numeric_format')
+						}
+						inner += '\${${format}(${t.visit_expr(val.value)}, ${args})}'
 						continue
 					}
 				}

@@ -188,6 +188,7 @@ map_repr_strings.v	1
 match_basic.v	1
 max_by_integer_key.v	5
 mcp_types_runtime.v	7
+minmax_mixed_dict_value.v	9
 mixed_display_dynamic.v	14
 modulo_dynamic_target.v	13
 named_enum_lookup.v	5

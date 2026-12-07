@@ -514,17 +514,13 @@ fn integral_float_rebound(expr Expr) bool {
 fn extreme_operands(node Call) []Expr {
 	if node.args.len != 1 { return node.args }
 	arg := node.args[0]
-	return match arg {
-		List { arg.elts }
-		Tuple { arg.elts }
-		else { []Expr{} }
-	}
+	if arg is List { return arg.elts }
+	return if arg is Tuple { arg.elts } else { []Expr{} }
 }
 
-// extreme_choice is 'number' when max()/min() mixes int and float operands (a V array
-// literal converts one silently), 'refuse' when a float meets an integer Py2vNumber lacks.
+// extreme_choice: 'number' for mixed int and float operands, 'refuse' for float and i64/u64/...
 fn (mut t VTranspiler) extreme_choice(node Call) string {
-	if node.func !is Name || node.keywords.len > 0 { return '' }
+	if t.extreme_native || node.func !is Name || node.keywords.len > 0 { return '' }
 	name := (node.func as Name).id
 	operands := extreme_operands(node)
 	if name !in ['max', 'min'] || name in t.module_functions || t.is_bound_in_scope(name)
@@ -2223,6 +2219,10 @@ fn dispatch_builtin_impl(mut t VTranspiler, fname string, node Call, args []stri
 				if typ in ['f32', 'f64', 'float'] {
 					code := 'int(math.round_to_even(${as_f64_argument(typ, args[0])}))'
 					return DispatchResult{code, true, 'math'}
+				}
+				if typ == 'Py2vNumber' {
+					t.runtime_helper('numeric_as_float')
+					return DispatchResult{'int(math.round_to_even(${as_receiver(args[0])}.as_float()))', true, 'math'}
 				}
 			}
 			code, handled, using := visit_round(args)
