@@ -28,6 +28,7 @@ import importlib.util
 import json
 import keyword
 import operator
+import re
 import sys
 import os
 import unicodedata
@@ -5892,30 +5893,26 @@ def _lower_dataclass_fields(tree: ast.Module) -> None:
 
 def _drop_doctest_runs(tree: ast.Module) -> None:
     """`doctest.testmod()` runs the examples in docstrings, which a translation does not
-    carry: the call is left out, also as `__import__("doctest").testmod()`. So is
-    `sys.set_int_max_str_digits(0)`: it lifts a limit no V conversion has."""
+    carry: the call is left out, also as `__import__("doctest").testmod()`."""
     names = {"testmod"} if any(
         isinstance(n, ast.ImportFrom) and n.module == "doctest"
         and any(a.name == "testmod" and a.asname is None for a in n.names)
         for n in ast.walk(tree)) else set()
+    builtin_import = "import" not in _binding_keys(tree, set())  # no user `__import__`
 
     def is_run(stmt: ast.stmt) -> bool:
         if not (isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call)):
             return False
-        func, args = stmt.value.func, stmt.value.args
+        func = stmt.value.func
         if isinstance(func, ast.Name):
             return func.id in names
         receiver = getattr(func, "value", None)
-        if (isinstance(receiver, ast.Call) and getattr(receiver.func, "id", "") == "__import__"
+        if (builtin_import and isinstance(receiver, ast.Call)
+                and getattr(receiver.func, "id", "") == "__import__"
                 and len(receiver.args) == 1 and isinstance(receiver.args[0], ast.Constant)):
             receiver = ast.Name(id=receiver.args[0].value)  # the module it imports
-        if not (isinstance(func, ast.Attribute) and isinstance(receiver, ast.Name)):
-            return False
-        if func.attr == "set_int_max_str_digits":
-            return (receiver.id == "sys" and len(args) == 1 and not stmt.value.keywords
-                    and isinstance(args[0], ast.Constant) and type(args[0].value) is int
-                    and args[0].value == 0)
-        return func.attr == "testmod" and receiver.id == "doctest"
+        return (isinstance(func, ast.Attribute) and func.attr == "testmod"
+                and isinstance(receiver, ast.Name) and receiver.id == "doctest")
 
     for node in ast.walk(tree):
         for field_name in ("body", "orelse", "finalbody"):
@@ -5936,19 +5933,28 @@ def _replace_nodes(tree: ast.AST, replacement: Any) -> None:
                 setattr(parent, field_name, new if isinstance(value, list) else new[0])
 
 
-def _is_argv_item(node: ast.AST) -> bool:
-    """`sys.argv[i]`, a str: the backend reads it from V's `os.args`."""
-    return (isinstance(node, ast.Subscript) and not isinstance(node.slice, ast.Slice)
-            and isinstance(node.value, ast.Attribute) and node.value.attr == "argv"
-            and isinstance(node.value.value, ast.Name) and node.value.value.id == "sys")
+def _is_float_text(node: ast.AST) -> bool:
+    """An f-string of one field formatted with a lowercase `e`, `f` or `g` type and at most a
+    sign and a precision: text Python's float() reads and V's lenient `.f64()` reads alike."""
+    field = node.values[0] if isinstance(node, ast.JoinedStr) and len(node.values) == 1 else None
+    spec = getattr(field, "format_spec", None)
+    return (isinstance(field, ast.FormattedValue) and field.conversion == -1
+            and isinstance(spec, ast.JoinedStr) and len(spec.values) == 1
+            and isinstance(spec.values[0], ast.Constant)
+            and re.fullmatch(r"[+-]?(\.[0-9]+)?[efg]", str(spec.values[0].value)) is not None)
 
 
-def _inline_sys_maxsize(tree: ast.Module) -> None:
-    """`sys.maxsize`, and `maxsize` imported from `sys`, are the literal 2**63 - 1 of a
-    64-bit CPython, so they take the path of a wide integer literal. Only where the name
-    read is bound nowhere else in the module."""
-    imported: Dict[str, str] = {}
-    for node in ast.walk(tree):
+def _lower_sys_reads(tree: ast.Module) -> None:
+    """`sys.maxsize`, and `maxsize` imported from `sys`, are the literal 2**63 - 1 of a 64-bit
+    CPython, so they take the path of a wide integer literal; `sys.set_int_max_str_digits(0)`
+    is left out, as it lifts a limit no V conversion has; `sys.argv[i]` gets `_argv_item`.
+    Only where the name read is bound by an unconditional import at module level or in the
+    `__main__` block, before it, and nowhere else; and the literal only as a comparison operand,
+    alone or in a constant expression (unary minus, `+` or `-` a literal): py2v's arithmetic on
+    a stored or passed wide value wraps."""
+    imported: Dict[str, Tuple[str, Tuple[int, int]]] = {}
+    guard = [s for f in tree.body if getattr(f, "_main_guard", False) for s in f.body]
+    for node in tree.body + guard:
         if isinstance(node, ast.Import):
             wanted = [a for a in node.names if a.name == "sys"]
         elif isinstance(node, ast.ImportFrom) and node.module == "sys" and not node.level:
@@ -5957,13 +5963,36 @@ def _inline_sys_maxsize(tree: ast.Module) -> None:
             continue
         for a in wanted:
             if (a.asname or a.name).lower().strip("_") not in _binding_keys(tree, {id(a)}):
-                imported[a.asname or a.name] = a.name
+                imported[a.asname or a.name] = (a.name, (node.lineno, node.col_offset))
+    parents = {id(child): parent for parent in ast.walk(tree)
+               for child in ast.iter_child_nodes(parent)}
 
-    def replacement(node: ast.AST) -> Optional[ast.expr]:
+    def reads(name: ast.AST, what: str) -> bool:
+        found = imported.get(name.id) if isinstance(name, ast.Name) else None
+        return found is not None and found[0] == what and found[1] < (name.lineno, name.col_offset)
+
+    def compared(node: ast.AST) -> bool:
+        parent = parents.get(id(node))
+        while isinstance(parent, ast.UnaryOp) or (
+                isinstance(parent, ast.BinOp) and isinstance(parent.op, (ast.Add, ast.Sub))
+                and isinstance(parent.right if parent.left is node else parent.left, ast.Constant)):
+            node, parent = parent, parents.get(id(parent))
+        return isinstance(parent, ast.Compare)
+
+    def replacement(node: ast.AST) -> Optional[ast.AST]:
+        call = getattr(node, "value", None)
+        if (isinstance(node, ast.Expr) and isinstance(call, ast.Call) and not call.keywords
+                and getattr(call.func, "attr", "") == "set_int_max_str_digits"
+                and reads(getattr(call.func, "value", None), "sys") and len(call.args) == 1
+                and isinstance(call.args[0], ast.Constant) and call.args[0].value == 0
+                and type(call.args[0].value) is int):
+            return ast.Pass()
+        if isinstance(node, ast.Subscript) and reads(getattr(node.value, "value", None), "sys"):
+            node._argv_item = node.value.attr == "argv" and not isinstance(node.slice, ast.Slice)
         name, module = ((node.value, "sys") if isinstance(node, ast.Attribute)
                         and node.attr == "maxsize" else (node, "maxsize"))
-        if (isinstance(name, ast.Name) and imported.get(name.id) == module
-                and isinstance(getattr(node, "ctx", None), ast.Load)):
+        if (reads(name, module) and isinstance(getattr(node, "ctx", None), ast.Load)
+                and compared(node)):
             return ast.Constant(value=9223372036854775807, kind=None)
         return None
 
@@ -7584,8 +7613,11 @@ def _lower_dynamic_values(tree: ast.Module, table: Optional[symbols.SymbolTable]
                         node._api = "__py2v__.int_base"
                     elif (len(node.args) == 1 and not node.keywords
                           and (_truth_kind(node.args[0], facts) == "str"
-                               or _is_argv_item(node.args[0]))):
+                               or getattr(node.args[0], "_argv_item", False))):
                         node._api = "__py2v__.int_text"
+                if (node.func.id == "float" and len(node.args) == 1 and not node.keywords
+                        and _is_float_text(node.args[0])):
+                    node._api = "__py2v__.float_text"
             mark_integer_key_max(node)
             if is_native_list_index and isinstance(node.func, ast.Attribute):
                 return native_call("native_list_index", [node.func.value, node.args[0]], node, "int")
@@ -10918,7 +10950,7 @@ def process_file(file_path: str, project: Optional[ProjectFacts] = None) -> str:
     _plan_condition_walruses(tree)
 
     _drop_doctest_runs(tree)
-    _inline_sys_maxsize(tree)
+    _lower_sys_reads(tree)
     _name_declared_classes(tree, project)
     _lower_dataclass_fields(tree)
     _state_module_name(tree, project.module_name if project is not None else None)

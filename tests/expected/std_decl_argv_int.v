@@ -1,6 +1,7 @@
 module main
 
 import os
+import pyrt
 
 type Py2vErrorArg = bool | i64 | string
 
@@ -72,7 +73,7 @@ fn main_func_py() ! {
 	if os.args.len > 1 {
 		mut py2v_err_1 := ?IError(none)
 		py2v_try_1: for {
-			n = (py2v_int_base1(os.args[1], 10, 'std_decl_argv_int.py:7') or {
+			n = (py2v_int_base_error_text1(os.args[1], 10, 'std_decl_argv_int.py:7') or {
 				py2v_err_1 = IError(Py2vErrorValueError{ data: Py2vErrorData{ args: Py2vErrorArgs{ values: [Py2vErrorArg(err.msg())] } } })
 				break py2v_try_1
 			})
@@ -86,7 +87,7 @@ fn main_func_py() ! {
 				return py2v_raised_1
 			}
 		}
-		println((py2v_integer_mul1(n, 2, 'std_decl_argv_int.py:11', 'multiplication')).str() + ' ' + ((py2v_int_base1(os.args[os.args.len - 1], 10, 'std_decl_argv_int.py:11') or { return IError(Py2vErrorValueError{ data: Py2vErrorData{ args: Py2vErrorArgs{ values: [Py2vErrorArg(err.msg())] } } }) }) + 1).str())
+		println((py2v_integer_mul1(n, 2, 'std_decl_argv_int.py:11', 'multiplication')).str() + ' ' + ((py2v_int_base_error_text1(os.args[os.args.len - 1], 10, 'std_decl_argv_int.py:11') or { return IError(Py2vErrorValueError{ data: Py2vErrorData{ args: Py2vErrorArgs{ values: [Py2vErrorArg(err.msg())] } } }) }) + 1).str())
 	} else {
 		println('no argument')
 	}
@@ -190,6 +191,14 @@ fn py2v_int_base1(value string, requested_base int, site string) !int {
 		return 0
 	}
 	return if negative { -int(magnitude - 1) - 1 } else { int(magnitude) }
+}
+
+fn py2v_int_base_error_text1(value string, base int, site string) !int {
+	return py2v_int_base1(value, base, site) or {
+		if err.msg() != 'invalid literal for int()' { return err }
+
+		return error('invalid literal for int() with base ${base}: ' + pyrt.repr(pyrt.box(value)))
+	}
 }
 
 @[inline]

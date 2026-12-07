@@ -24,5 +24,6 @@ fn py2v_integer_mul1(a int, b int, site string, operation string) int {
 }
 
 fn main() {
+	// pass
 	println(double(21))
 }

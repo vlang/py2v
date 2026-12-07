@@ -12320,7 +12320,8 @@ fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type
 fn (mut t VTranspiler) parse_native_integer(call Call, value string, base string) string {
 	t.runtime_helper('integer_overflow')
 	parser := t.runtime_helper('int_base')
-	helper := if call.api.ends_with('int_base') {
+	// `int(sys.argv[i])` reports its text as an explicit base does.
+	helper := if call.api.ends_with('int_base') || value.starts_with('os.args[') {
 		t.add_using('pyrt')
 		t.runtime_helper('int_base_error_text')
 	} else {
