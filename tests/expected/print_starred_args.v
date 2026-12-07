@@ -32,6 +32,10 @@ fn py2v_items_text1[T](values T) []string {
 		for value in values {
 			items << if value { 'True' } else { 'False' }
 		}
+	} $else $if T is string {
+		for value in values.runes() {
+			items << value.str()
+		}
 	} $else $if T is []f64 || T is []f32 {
 		for value in values {
 			items << py2v_float_text1(value)

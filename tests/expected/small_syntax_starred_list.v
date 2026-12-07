@@ -3,19 +3,19 @@ module main
 import arrays
 
 fn extend(path []int, nums []int, index int) []int {
-	return arrays.append(path, [nums[index]])
+	return arrays.flatten([path, [nums[index]]].clone())
 }
 
 fn shifted(board []int, row int, col int) []int {
-	return arrays.append(board, [row - col, row + col])
+	return arrays.flatten([board, [row - col, row + col]].clone())
 }
 
 fn scaled(values []f64, factor f64) []f64 {
-	return arrays.append(values, [values[0] * factor])
+	return arrays.flatten([values, [values[0] * factor]].clone())
 }
 
 fn grow(rows [][]int, n int) [][]int {
-	return arrays.append(rows, [[n, n + 1]])
+	return arrays.flatten([rows, [[n, n + 1]]].clone())
 }
 
 fn main() {

@@ -1860,6 +1860,10 @@ fn (mut t VTranspiler) runtime_helper_declaration(kind string) string {
 		for value in values {
 			items << if value { 'True' } else { 'False' }
 		}
+	} $else $if T is string {
+		for value in values.runes() {
+			items << value.str()
+		}
 	} $else $if T is []f64 || T is []f32 {
 		for value in values {
 			items << " +
@@ -12361,7 +12365,7 @@ fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type
 	// those want the literal itself: `len([1, 2])` must not become
 	// `len([1, 2].map(Any(it)))`.
 	// A parameter declared with an element type takes the literal as it is.
-	declared := t.func_param_types[call_name] or { []string{} }
+	declared := t.func_param_types[fname] or { t.func_param_types[call_name] or { []string{} } }
 	for slot in list_arg_slots {
 		if slot < declared.len && declared[slot].starts_with('[]') && declared[slot] != '[]Any' {
 			continue
@@ -13122,8 +13126,7 @@ pub fn (mut t VTranspiler) visit_list(node List) string {
 			}
 			element_type = typ
 		}
-		// `arrays.append` builds a new list; it compiles only for parts of one array type.
-		if native || parts.len > 1 {
+		if native {
 			if parts.len == 1 {
 				return '${as_receiver(result)}.clone()'
 			}
@@ -13132,6 +13135,12 @@ pub fn (mut t VTranspiler) visit_list(node List) string {
 				result = 'arrays.append(${result}, ${part})'
 			}
 			return result
+		}
+		if parts.len > 1 {
+			// One literal evaluates the parts left to right; V checks its elements only outside
+			// a generic call (hence the clone), so mixed parts stop in the checker.
+			t.add_using('arrays')
+			return 'arrays.flatten([${parts.join(', ')}].clone())'
 		}
 		if !result.starts_with('[') {
 			result = '([]).concat(${result})'

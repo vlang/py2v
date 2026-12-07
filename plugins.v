@@ -247,6 +247,11 @@ fn visit_print(mut t VTranspiler, node Call, args []string) (string, bool) {
 			parts << bool_to_python_str(arg_str)
 			continue
 		}
+		if inferred in ['[]bool', 'map[string]bool'] {
+			t.add_using('pyrt')
+			parts << 'pyrt.str(pyrt.box(${arg_str}))'
+			continue
+		}
 		if text := t.native_scalar_text(arg, arg_str) {
 			parts << text
 			continue
@@ -292,7 +297,7 @@ fn visit_print(mut t VTranspiler, node Call, args []string) (string, bool) {
 		// Leave unsupported starred expansion unconverted.
 		for i, part in parts {
 			if node.args[i] !is Starred {
-				parts[i] = '(${part}).str()'
+				parts[i] = text_call(part)
 			}
 		}
 		glue := if sep == "''" { ' + ' } else { ' + ${sep} + ' }
@@ -323,10 +328,13 @@ fn (mut t VTranspiler) starred_print_text(node Call, parts []string, sep string)
 	items := t.runtime_helper('items_text')
 	mut lists := []string{cap: parts.len}
 	for i, part in parts {
-		lists << if node.args[i] is Starred {
-			'${items}(${part.trim_string_left('...')})'
+		operand := part.trim_string_left('...')
+		lists << if node.args[i] !is Starred {
+			'[${text_call(part)}]'
+		} else if operand == '[]' {
+			'[]string{}'
 		} else {
-			'[(${part}).str()]'
+			'${items}(${operand})'
 		}
 	}
 	if lists.len == 1 {
@@ -381,8 +389,14 @@ fn print_with_end(code string, is_text bool, newline bool, end string) string {
 	if end == "''" {
 		return 'print(${code})'
 	}
-	text := if is_text { code } else { '(${code}).str()' }
+	text := if is_text { code } else { text_call(code) }
 	return 'print(${text} + ${end})'
+}
+
+// text_call is `(code).str()`, bare for an `arrays` call: `(arrays.f(x)).str()` gives raw bytes.
+fn text_call(code string) string {
+	bare := code.starts_with('arrays.') && as_receiver(code) == code
+	return if bare { '${code}.str()' } else { '(${code}).str()' }
 }
 
 // Handle bool() call
@@ -466,7 +480,7 @@ fn visit_str(mut t VTranspiler, node Call, args []string) (string, bool) {
 	if arg.len > 0 && is_simple_identifier(arg) {
 		return '${arg}.str()', true
 	}
-	return '(${arg}).str()', true
+	return text_call(arg), true
 }
 
 // native_scalar_text converts V values whose default text differs from Python's.
@@ -1774,6 +1788,9 @@ fn build_typed_lambda_closure(mut t VTranspiler, lam Lambda, iter Expr) string {
 // Handle all() and any(). V accepts `.all(it)` for bools only; other elements go through
 // `truth`, Python's truth value for the element type V instantiates (a bool as itself).
 fn visit_all_any(mut t VTranspiler, node Call, args []string, method string) (string, bool) {
+	if node.args.len == 1 && node.args[0] is List && (node.args[0] as List).elts.len == 0 {
+		return if method == 'all' { 'true' } else { 'false' }, true
+	}
 	if node.args.len == 1 && (bool_elements(node.args[0])
 		|| t.infer_expr_type(node.args[0]) == '[]bool') {
 		return '${as_receiver(args[0])}.${method}(it)', true
@@ -2131,6 +2148,11 @@ struct DispatchResult {
 
 // dispatch_builtin dispatches builtins to their special-case handlers.
 pub fn dispatch_builtin(mut t VTranspiler, fname string, node Call, args []string) (string, bool) {
+	// A program's own chr, all or any is called as it is written.
+	if node.func is Name && fname in ['chr', 'all', 'any']
+		&& (fname in t.module_functions || t.is_bound_in_scope(fname)) {
+		return '', false
+	}
 	result := dispatch_builtin_impl(mut t, fname, node, args)
 	if result.handled && result.using != '' {
 		t.add_using(result.using)
