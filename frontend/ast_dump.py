@@ -7775,6 +7775,15 @@ def _plan_error_propagation(tree: ast.Module, table: Optional[symbols.SymbolTabl
     if table is None:
         return
     api = _runtime_api()
+    for node in ast.walk(tree):
+        # `items.pop(i)` on a list raises IndexError when the list is empty or `i` is out
+        # of range; like `int(text)`, it makes a function fallible only where a handler
+        # may take the error
+        if (facts is not None and isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "pop" and len(node.args) <= 1 and not node.keywords
+                and not any(isinstance(arg, ast.Starred) for arg in node.args)
+                and not getattr(node, "_api", "") and _truth_kind(node.func.value, facts) == "list"):
+            node._api = "__py2v__.list_pop"
     candidates: Dict[int, ast.FunctionDef] = {}
 
     def candidate_for(stmt: ast.stmt, existing: Set[str]) -> Optional[int]:
@@ -8164,14 +8173,15 @@ def _plan_error_propagation(tree: ast.Module, table: Optional[symbols.SymbolTabl
 
     fallible: Set[int] = set()
 
-    def can_fail(call: ast.AST, include_int_text: bool = True) -> bool:
+    def can_fail(call: ast.AST, may_reach_handler: bool = True) -> bool:
         if isinstance(call, ast.Raise):
             # a bare `raise` is planned with the handler it stands in
             return call.exc is not None and raised_class(call) != ""
         api_name = getattr(call, "_api", "")
-        if api_name == "__py2v__.int_text":
-            return include_int_text
-        if (api_name.startswith(("__py2v__.checked_", "__py2v__.native_value_error_"))
+        if api_name in ("__py2v__.int_text", "__py2v__.list_pop"):
+            return may_reach_handler
+        if (api_name.startswith(("__py2v__.checked_", "__py2v__.native_value_error_",
+                                 "__py2v__.native_index_error_"))
                 or api_name in _RUNTIME_ERROR_HELPERS + _VALUE_ERROR_HELPERS):
             return True
         entry = api.get(api_name) or api.get("__pyrt__." + api_name)
@@ -8369,7 +8379,10 @@ def _plan_native_exceptions(tree: ast.Module, table: symbols.SymbolTable,
                 if not (getattr(node, "_guard", 0) or getattr(node, "_propagate", False)
                         or id(node) in entry_calls):
                     return False
-                helpers.append((node, name.split(".", 1)[1]))
+                helpers.append((node, "value_error_" + name.split(".", 1)[1]))
+            if name == "__py2v__.list_pop" and (getattr(node, "_guard", 0)
+                                                or getattr(node, "_propagate", False)):
+                helpers.append((node, "index_error_list_pop"))
         if isinstance(node, ast.Try):
             for handler in node.handlers:
                 expr = handler.type
@@ -8420,7 +8433,7 @@ def _plan_native_exceptions(tree: ast.Module, table: symbols.SymbolTable,
     for arg, kind in annotations:
         arg._runtime_annotation = kind
     for call, helper in helpers:
-        call._api = "__py2v__.native_value_error_" + helper
+        call._api = "__py2v__.native_" + helper
     return bool(planned or helpers)
 
 

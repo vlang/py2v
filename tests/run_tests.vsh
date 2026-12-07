@@ -201,6 +201,7 @@ fn compare_fixture(fixture ExecutionCase) ExecutionResult {
 		'dynamic_method_uncaught_attr' { "AttributeError: 'int' object has no attribute 'append'" }
 		'empty_set_uncaught' { "AttributeError: 'set' object has no attribute 'append'" }
 		'exception_propagation_uncaught' { 'ValueError: invalid value' }
+		'list_pop_index_uncaught' { 'IndexError: pop from empty list' }
 		'sys_exit' { 'OK' }
 		else { '' }
 	}

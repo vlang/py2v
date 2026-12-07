@@ -2015,6 +2015,21 @@ fn (mut t VTranspiler) runtime_helper_declaration(kind string) string {
 				"\t\treturn IError(Py2vErrorIndexError{ data: Py2vErrorData{ args: Py2vErrorArgs{ values: [Py2vErrorArg('list index out of range')] } } })\n" +
 				'\t}\n\treturn items[position]\n}'
 		}
+		'list_pop', 'list_pop_checked' {
+			// Python's list.pop: an index from the end when negative, IndexError when out of range.
+			fail := if kind == 'list_pop' {
+				"flush_stdout()\n\t\teprintln('IndexError: ' + message)\n\t\texit(1)"
+			} else {
+				'return error(message)'
+			}
+			result := if kind == 'list_pop' { 'T' } else { '!T' }
+			'fn ${name}[T](mut items []T, index int) ${result} {\n' +
+				'\tposition := if index < 0 { items.len + index } else { index }\n' +
+				'\tif position < 0 || position >= items.len {\n' +
+				"\t\tmessage := if items.len == 0 { 'pop from empty list' } else { 'pop index out of range' }\n" +
+				'\t\t${fail}\n\t}\n' +
+				'\tvalue := items[position]\n\titems.delete(position)\n\treturn value\n}'
+		}
 		'bin' {
 			// Python's bin(): the sign comes before the `0b` prefix.
 			'fn ${name}(n i64) string {\n' + '\tif n < 0 {\n' +
@@ -10476,7 +10491,7 @@ fn count_call_bindings[T](node T, mut names map[string]int, mut calls []BindingC
 fn collect_module_info[T](node T, mut names map[string]int, mut calls []BindingCall, mut exceptions map[string][]string, in_function bool) {
 	$if T is Call {
 		calls << BindingCall{node, in_function}
-		if node.api == '__py2v__.checked_list_index' {
+		if node.api in ['__py2v__.checked_list_index', '__py2v__.native_index_error_list_pop'] {
 			exceptions['IndexError'] = ['LookupError', 'Exception', 'BaseException']
 		} else if node.api.starts_with('__py2v__.checked_') && node.api != '__py2v__.checked_text_index' {
 			exceptions['ZeroDivisionError'] = ['ArithmeticError', 'Exception', 'BaseException']
@@ -10940,7 +10955,7 @@ fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type
 		t.runtime_helper('integer_word_product')
 		helper := t.runtime_helper('modular_pow')
 		args := original.args.map('int(${t.visit_expr(it)})')
-		return t.checked_builtin_value_error('${helper}(${args.join(', ')})', original)
+		return t.checked_builtin_error('${helper}(${args.join(', ')})', original, 'ValueError')
 	}
 	if original.api in ['__py2v__.int_text', '__py2v__.native_value_error_int_text']
 		&& original.args.len == 1 {
@@ -10955,6 +10970,11 @@ fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type
 		value := t.visit_expr(original.args[0])
 		base := t.visit_expr(original.args[1])
 		return t.parse_native_integer(original, value, 'int(${base})')
+	}
+	if original.api in ['__py2v__.list_pop', '__py2v__.native_index_error_list_pop'] {
+		if code := t.visit_list_pop(original) {
+			return code
+		}
 	}
 	// An adapter can emit a plain vlib call. Only a direct Python method
 	// identified by the lexical planner has a generated result method.
@@ -11953,6 +11973,9 @@ fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type
 				return '${obj}.remove()'
 			}
 			'pop' {
+				if code := t.visit_list_pop(node) {
+					return code
+				}
 				// For lists, V has .pop()
 				// For dicts with a key argument, need to get value before deleting
 				if vargs.len > 0 {
@@ -12303,13 +12326,58 @@ fn (mut t VTranspiler) parse_native_integer(call Call, value string, base string
 	} else {
 		parser
 	}
-	return t.checked_builtin_value_error('${helper}(${value}, ${base}, ${t.integer_site(call.loc)})',
-		call)
+	return t.checked_builtin_error('${helper}(${value}, ${base}, ${t.integer_site(call.loc)})',
+		call, 'ValueError')
 }
 
-fn (mut t VTranspiler) checked_builtin_value_error(code string, call Call) string {
-	if call.api.starts_with('__py2v__.native_value_error_') {
-		value := 'IError(Py2vErrorValueError{ data: Py2vErrorData{ args: Py2vErrorArgs{ values: [Py2vErrorArg(err.msg())] } } })'
+// visit_list_pop removes and returns an item of a list py2v emitted as a V array, as
+// Python's `list.pop` does. A pop the frontend planned to fail into a handler or a
+// result reports IndexError as an error; any other one with an index ends the program
+// as CPython does, and one without keeps V's own `pop()`.
+fn (mut t VTranspiler) visit_list_pop(call Call) ?string {
+	checked := call.guard > 0 || call.propagate
+		|| call.api == '__py2v__.native_index_error_list_pop'
+	if call.func !is Attribute || call.args.len > 1 || call.keywords.len > 0
+		|| call.args.any(it is Starred) || (call.args.len == 0 && !checked) {
+		return none
+	}
+	receiver := (call.func as Attribute).value
+	// a receiver of unknown V type counts when the frontend planned the call as a list pop
+	receiver_type := t.infer_expr_type(receiver)
+	if !receiver_type.starts_with('[]') && !receiver_type.contains('pyrt.ListRef[')
+		&& (receiver_type != '' || call.api == '') {
+		return none
+	}
+	index_type := if call.args.len == 1 { t.infer_expr_type(call.args[0]) } else { 'int' }
+	if index_type !in ['int', 'bool'] {
+		return none
+	}
+	items := as_receiver(t.visit_expr(receiver))
+	mut index := if call.args.len == 1 { t.visit_expr(call.args[0]) } else { '-1' }
+	if index_type == 'bool' {
+		index = 'int(${index})' // Python's bool is an index: False is 0, True is 1
+	}
+	// Name the element type: V loses an inferred generic result inside a larger expression
+	// (`(f(mut xs.items, 0)).str()` printed an address, `[f(mut xs, 0), 99]` failed in C).
+	element := if receiver_type.starts_with('[]') {
+		receiver_type[2..]
+	} else {
+		receiver_type.all_after('pyrt.ListRef[').trim_string_right(']')
+	}
+	type_args := if is_simple_identifier(element.trim_left('[]').replace('.', '_')) {
+		'[${element}]'
+	} else {
+		''
+	}
+	helper := t.runtime_helper(if checked { 'list_pop_checked' } else { 'list_pop' })
+	code := '${helper}${type_args}(mut ${items}, ${index})'
+	return if checked { t.checked_builtin_error(code, call, 'IndexError') } else { code }
+}
+
+fn (mut t VTranspiler) checked_builtin_error(code string, call Call, class string) string {
+	if call.api.starts_with('__py2v__.native_value_error_')
+		|| call.api.starts_with('__py2v__.native_index_error_') {
+		value := 'IError(Py2vError${class}{ data: Py2vErrorData{ args: Py2vErrorArgs{ values: [Py2vErrorArg(err.msg())] } } })'
 		if call.guard > 0 {
 			return '(${code} or {\n\tpy2v_err_${call.guard} = ${value}\n\tbreak py2v_try_${call.guard}\n})'
 		}
@@ -12318,13 +12386,13 @@ fn (mut t VTranspiler) checked_builtin_value_error(code string, call Call) strin
 	if call.guard > 0 {
 		t.add_using('pyrt')
 		n := call.guard
-		return "(${code} or {\n\tpy2v_err_${n} = pyrt.raise('ValueError', err.msg())\n\tbreak py2v_try_${n}\n})"
+		return "(${code} or {\n\tpy2v_err_${n} = pyrt.raise('${class}', err.msg())\n\tbreak py2v_try_${n}\n})"
 	}
 	if call.propagate {
 		t.add_using('pyrt')
-		return "(${code} or { return pyrt.raise('ValueError', err.msg()) })"
+		return "(${code} or { return pyrt.raise('${class}', err.msg()) })"
 	}
-	return "(${code} or { panic('ValueError: ' + err.msg()) })"
+	return "(${code} or { panic('${class}: ' + err.msg()) })"
 }
 
 fn (mut t VTranspiler) build_inline_class_init(class_name string, field_vals map[string]string) string {
