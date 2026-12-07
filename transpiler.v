@@ -1457,20 +1457,6 @@ fn (mut t VTranspiler) runtime_helper_declaration(kind string) string {
 }")
 			}
 		}
-		'int_tuple_list_text' {
-			'fn ${name}[T](values []T) string {\n' + r"
-	mut items := []string{cap: values.len}
-	for value in values {
-		mut fields := []string{cap: value.len}
-		for field in value {
-			fields << field.str()
-		}
-		trailing := if value.len == 1 { ',' } else { '' }
-		items << '(' + fields.join(', ') + trailing + ')'
-	}
-	return '[' + items.join(', ') + ']'
-}"
-		}
 		'string_index' {
 			'fn ${name}(value string, index i64, index_error ?IError) !string {\n' + r"
 	chars := value.runes()
@@ -11302,15 +11288,9 @@ fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type
 		method := attr_node.attr
 		// Append's operator spelling belongs to the call, never to a bound method value.
 		if method == 'append' && vargs.len > 0 {
-			list_type := t.infer_expr_type(attr_node.value)
-			if list_type == '[]u64' && t.word_bound(node.args[0]) == none {
+			if t.infer_expr_type(attr_node.value) == '[]u64'
+				&& t.word_bound(node.args[0]) == none {
 				return t.refuse_wide('appending an unbounded or negative integer would corrupt a native unsigned list')
-			}
-			// A tuple written out and appended to a list declared of fixed-size arrays
-			// (`list[tuple[int, int]]` is `[][2]int`) is one of them, not a slice.
-			if node.args[0] is Tuple && list_type.len > 3 && list_type.starts_with('[][')
-				&& list_type[3].is_digit() && vargs[0].starts_with('[') && !vargs[0].ends_with('!') {
-				return '${obj} << ${vargs[0]}!'
 			}
 			return '${obj} << ${vargs[0]}'
 		}

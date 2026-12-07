@@ -10537,8 +10537,9 @@ def _declared_list_returns(tree: ast.Module) -> Dict[int, str]:
     """The names a function returns as they are (`return out`) under its declared `list[T]`.
 
     Only element types that V cannot fill silently from another Python type (a `float`
-    list takes an int literal) and prints as Python does (not `bool`, classes or tuples
-    of text) are used: `int`, `str`, lists of one of them, and tuples of `int`.
+    list takes an int literal) and prints, compares and sorts as Python does are used:
+    `int`, `str` and lists of one of them. Not `bool`, classes or tuples (a tuple is a V
+    fixed-size array, which prints, compares and sorts as a list does not).
     A name returned under two different declarations is left out."""
     found: Dict[int, set] = {}
     for fn in ast.walk(tree):
@@ -10546,10 +10547,9 @@ def _declared_list_returns(tree: ast.Module) -> Dict[int, str]:
             continue
         text = _unparse_expr(fn.returns)
         head, _, element = text.partition("[")
-        words = element.translate(str.maketrans("[],", "   ")).split()
-        if (head not in ("list", "List") or not element.endswith("]") or not (
-                set(words) in ({"int"}, {"str"}, {"list", "int"}, {"list", "str"})
-                or words[:1] == ["tuple"] and set(words[1:]) == {"int"})):
+        words = set(element.translate(str.maketrans("[],", "   ")).split())
+        if (head not in ("list", "List") or not element.endswith("]")
+                or words not in ({"int"}, {"str"}, {"list", "int"}, {"list", "str"})):
             continue
         pending = list(ast.iter_child_nodes(fn))
         while pending:

@@ -19,14 +19,6 @@ def harmonic(n_term: str) -> list[str]:
     return series
 
 
-def pairs(n: int) -> list[tuple[int, int]]:
-    res = []
-    for i in range(n):
-        for j in range(i):
-            res.append((i, j))
-    return res
-
-
 def rows(n: int) -> list[list[int]]:
     grid = []
     for i in range(n):
@@ -37,10 +29,6 @@ def rows(n: int) -> list[list[int]]:
 def main() -> None:
     print(submasks(13))
     print(harmonic("4"))
-    print(pairs(3))
-    print(pairs(0))
-    for a, b in pairs(3):
-        print(a + b)
     print(rows(3))
 
 

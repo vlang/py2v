@@ -41,6 +41,11 @@ dict_widen_reassign.v	4
 divmod_value.v	5
 dyn_sink_key.v	8
 dyn_sink_param.v	10
+dyn_sink_tuple_dict_value.v	5
+dyn_sink_tuple_equality.v	3
+dyn_sink_tuple_list_copy.v	3
+dyn_sink_tuple_nested_print.v	3
+dyn_sink_tuple_sort.v	3
 dynamic_attribute_store.v	19
 dynamic_attributes.v	23
 dynamic_boxed_bytes.v	6

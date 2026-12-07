@@ -21,22 +21,10 @@ fn harmonic(n_term string) []string {
 	return series
 }
 
-fn pairs(n int) [][2]int {
-	mut res := [][2]int{}
-	py2v_range_stop2 := int(n)
-	for i in int(0) .. py2v_range_stop2 {
-		py2v_range_stop3 := int(i)
-		for j in int(0) .. py2v_range_stop3 {
-			res << [i, j]!
-		}
-	}
-	return res
-}
-
 fn rows(n int) [][]int {
 	mut grid := [][]int{}
-	py2v_range_stop4 := int(n)
-	for i in int(0) .. py2v_range_stop4 {
+	py2v_range_stop2 := int(n)
+	for i in int(0) .. py2v_range_stop2 {
 		grid << [i].repeat(i)
 	}
 	return grid
@@ -45,15 +33,6 @@ fn rows(n int) [][]int {
 fn main_func() {
 	println(submasks(13))
 	println(harmonic('4'))
-	println(py2v_int_tuple_list_text1(pairs(3)))
-	println(py2v_int_tuple_list_text1(pairs(0)))
-	py2v_seq5 := pairs(3)
-	for py2v_item6 in py2v_seq5 {
-		if py2v_item6.len != 2 { panic('ValueError: wrong number of values to unpack') }
-		a := py2v_item6[0]
-		b := py2v_item6[1]
-		println(a + b)
-	}
 	println(rows(3))
 }
 
@@ -155,19 +134,6 @@ fn py2v_int_base1(value string, requested_base int, site string) !int {
 		return 0
 	}
 	return if negative { -int(magnitude - 1) - 1 } else { int(magnitude) }
-}
-
-fn py2v_int_tuple_list_text1[T](values []T) string {
-	mut items := []string{cap: values.len}
-	for value in values {
-		mut fields := []string{cap: value.len}
-		for field in value {
-			fields << field.str()
-		}
-		trailing := if value.len == 1 { ',' } else { '' }
-		items << '(' + fields.join(', ') + trailing + ')'
-	}
-	return '[' + items.join(', ') + ']'
 }
 
 fn main() {
