@@ -631,8 +631,8 @@ pub fn (mut t VTranspiler) visit_module(node Module) string {
 	if t.module_name in ['', 'main'] {
 		for stmt in hoisted_body {
 			if stmt is FunctionDef {
-				if stmt.name in signatures && (recursive_int_result(stmt)
-					|| (bindings['round'] == 0 && bindings['__round__'] == 0 && round_int_result(stmt))) {
+				if (stmt.name in signatures && recursive_int_result(stmt)) || (bindings['round'] == 0
+					&& bindings['__round__'] == 0 && stmt.name in t.module_safe_signatures && round_int_result(stmt)) {
 					t.recursive_int_results[stmt.name] = true
 					continue
 				}
@@ -1044,7 +1044,7 @@ pub fn (mut t VTranspiler) visit_module(node Module) string {
 	}
 	if t.uses_py2v_format && !t.registry.py2v_format_declared_in[t.module_name] {
 		t.registry.py2v_format_declared_in[t.module_name] = true
-		func_decls << py2v_format_helper
+		func_decls << t.format_helper_names(py2v_format_helper)
 	}
 	// Keep unsafe module declarations visible behind an explicit compilation refusal.
 	if node.list_identity_module_errors.len > 0 {
@@ -1435,7 +1435,7 @@ fn (mut t VTranspiler) runtime_helper_declaration(kind string) string {
 }".replace('OVERFLOW', t.runtime_helper_name('integer_overflow')).replace('PRODUCT',
 					t.runtime_helper_name('integer_mul'))
 			} else {
-				'fn ${name}(x f64, digits int) f64 {' + r"
+				t.format_helper_names('fn ${name}(x f64, digits int) f64 {' + r"
 	if math.is_nan(x) || math.is_inf(x, 0) || digits > 323 {
 		return x
 	}
@@ -1454,7 +1454,7 @@ fn (mut t VTranspiler) runtime_helper_declaration(kind string) string {
 	kept := py2v_format_round(exact.replace('.', ''), point + places)
 	sign := if math.signbit(x) { '-' } else { '' }
 	return (sign + kept + '0'.repeat(-places)).f64()
-}"
+}")
 			}
 		}
 		'string_index' {
@@ -14101,6 +14101,16 @@ fn (mut t VTranspiler) visit_radix_format(value Expr, spec string) string {
 	return '${helper}(${number}, ${args})'
 }
 
+// format_helper_names gives each f-string helper named in `code` its registry name.
+fn (mut t VTranspiler) format_helper_names(code string) string {
+	mut out := code.replace('py2v_format_', '\x01')
+	out = out.replace('py2v_format', t.runtime_helper_name('format'))
+	for kind in ['float', 'round', 'point', 'trim'] {
+		out = out.replace('\x01${kind}', t.runtime_helper_name('format_${kind}'))
+	}
+	return out
+}
+
 // py2v_format_helper is emitted once per V module whose f-strings call py2v_format.
 const py2v_format_helper = r"// py2v_format formats x as Python's format(x, spec) does, from the spec fields
 // py2v parsed: fill, align ('' for the default), sign, the 0 flag, width,
@@ -14298,7 +14308,7 @@ pub fn (mut t VTranspiler) visit_joined_str(node JoinedStr) string {
 						t.uses_py2v_format = true
 						t.add_using('math')
 						t.add_using('math.big as py2v_big')
-						inner += '\${py2v_format(${t.visit_expr(val.value)}, ${args})}'
+						inner += '\${${t.runtime_helper_name('format')}(${t.visit_expr(val.value)}, ${args})}'
 						continue
 					}
 				}

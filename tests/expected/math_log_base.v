@@ -7,10 +7,10 @@ fn digits(number int, base int) int {
 	return int(math.log_n(number, base)) + 1
 }
 
-// py2v_format formats x as Python's format(x, spec) does, from the spec fields
+// py2v_format1 formats x as Python's format(x, spec) does, from the spec fields
 // py2v parsed: fill, align ('' for the default), sign, the 0 flag, width,
 // grouping separator, precision (-1 when absent) and type.
-fn py2v_format[T](x T, fill string, align string, sign string, zero bool, width int, group string, prec int, typ string) string {
+fn py2v_format1[T](x T, fill string, align string, sign string, zero bool, width int, group string, prec int, typ string) string {
 	mut body := ''
 	mut numeric := true
 	$if T is rune {
@@ -18,7 +18,7 @@ fn py2v_format[T](x T, fill string, align string, sign string, zero bool, width 
 		body = if prec == 0 { '' } else { x.str() }
 	} $else $if T is $int {
 		if typ in ['e', 'E', 'f', 'F', 'g', 'G', '%'] {
-			body = py2v_format_float(f64(x), sign, prec, typ)
+			body = py2v_format_float1(f64(x), sign, prec, typ)
 		} else {
 			mut neg := false
 			mut mag := u64(0)
@@ -42,7 +42,7 @@ fn py2v_format[T](x T, fill string, align string, sign string, zero bool, width 
 		if typ !in ['e', 'E', 'f', 'F', 'g', 'G', '%'] {
 			return '${x}'
 		}
-		body = py2v_format_float(f64(x), sign, prec, typ)
+		body = py2v_format_float1(f64(x), sign, prec, typ)
 	} $else $if T is string {
 		numeric = false
 		body = if prec >= 0 { x.runes()#[..prec].string() } else { x }
@@ -92,7 +92,7 @@ fn py2v_format[T](x T, fill string, align string, sign string, zero bool, width 
 }
 
 // Round the exact binary64 decimal expansion to the requested number of places.
-fn py2v_format_float(x f64, sign string, prec int, typ string) string {
+fn py2v_format_float1(x f64, sign string, prec int, typ string) string {
 	value := if typ == '%' { x * 100.0 } else { x }
 	bits := math.f64_bits(value)
 	biased := int((bits >> 52) & 0x7ff)
@@ -129,8 +129,8 @@ fn py2v_format_float(x f64, sign string, prec int, typ string) string {
 	}
 	p := if prec >= 0 { prec } else { 6 }
 	if typ in ['f', 'F', '%'] {
-		fixed := py2v_format_round(digits, digits.len - scale + p)
-		return prefix + py2v_format_point(fixed, fixed.len - p) + suffix
+		fixed := py2v_format_round1(digits, digits.len - scale + p)
+		return prefix + py2v_format_point1(fixed, fixed.len - p) + suffix
 	}
 	general := typ in ['g', 'G']
 	significant := if general && p == 0 {
@@ -141,23 +141,23 @@ fn py2v_format_float(x f64, sign string, prec int, typ string) string {
 		p + 1
 	}
 	mut exponent := digits.len - scale - 1
-	mut rounded := py2v_format_round(digits, significant)
+	mut rounded := py2v_format_round1(digits, significant)
 	if rounded.len > significant {
 		exponent++
 		rounded = rounded[..significant]
 	}
 	if general && exponent >= -4 && exponent < significant {
-		return prefix + py2v_format_trim(py2v_format_point(rounded, exponent + 1))
+		return prefix + py2v_format_trim1(py2v_format_point1(rounded, exponent + 1))
 	}
-	mantissa := py2v_format_point(rounded, 1)
+	mantissa := py2v_format_point1(rounded, 1)
 	marker := if upper { 'E' } else { 'e' }
 	exp_sign := if exponent < 0 { '-' } else { '+' }
 	exp_digits := (if exponent < 0 { -exponent } else { exponent }).str()
-	return prefix + (if general { py2v_format_trim(mantissa) } else { mantissa }) +
+	return prefix + (if general { py2v_format_trim1(mantissa) } else { mantissa }) +
 		marker + exp_sign + '0'.repeat(2 - exp_digits.len) + exp_digits
 }
 
-fn py2v_format_round(digits string, keep int) string {
+fn py2v_format_round1(digits string, keep int) string {
 	if keep >= digits.len {
 		return digits + '0'.repeat(keep - digits.len)
 	}
@@ -174,7 +174,7 @@ fn py2v_format_round(digits string, keep int) string {
 	return kept
 }
 
-fn py2v_format_point(digits string, point int) string {
+fn py2v_format_point1(digits string, point int) string {
 	if point <= 0 {
 		return '0.' + '0'.repeat(-point) + digits
 	}
@@ -184,7 +184,7 @@ fn py2v_format_point(digits string, point int) string {
 	return digits[..point] + '.' + digits[point..]
 }
 
-fn py2v_format_trim(value string) string {
+fn py2v_format_trim1(value string) string {
 	return if value.contains('.') { value.trim_right('0').trim_right('.') } else { value }
 }
 
@@ -216,12 +216,12 @@ fn py2v_round_float1(x f64, digits int) f64 {
 		return math.round_to_even(y) / scale // far from a tie: rounding y rounds x * 10 ** n
 	}
 	if digits >= 0 {
-		return py2v_format_float(x, '-', digits, 'f').f64()
+		return py2v_format_float1(x, '-', digits, 'f').f64()
 	}
 	places := if digits < -330 { -330 } else { digits }
-	exact := py2v_format_float(math.abs(x), '-', 1074, 'f')
+	exact := py2v_format_float1(math.abs(x), '-', 1074, 'f')
 	point := exact.index('.') or { exact.len }
-	kept := py2v_format_round(exact.replace('.', ''), point + places)
+	kept := py2v_format_round1(exact.replace('.', ''), point + places)
 	sign := if math.signbit(x) { '-' } else { '' }
 	return (sign + kept + '0'.repeat(-places)).f64()
 }
