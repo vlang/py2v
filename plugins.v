@@ -399,7 +399,7 @@ fn visit_float(node Call, args []string) (string, bool) {
 			}
 		}
 		ann := get_v_annotation(node.args[0])
-		if ann == 'string' {
+		if ann == 'string' || node.api == '__py2v__.float_text' {
 			return '${as_receiver(args[0])}.f64()', true
 		}
 	}

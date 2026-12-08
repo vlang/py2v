@@ -226,6 +226,8 @@ sqlite_row_comprehension.v	5
 sqlite_row_unpack.v	7
 sqlite_runtime.v	6
 sqlite_untyped_handles.v	6
+std_decl_argv_error_text.v	1
+std_decl_argv_int.v	1
 subparser_nonargparse.v	5
 subparser_parameter.v	5
 subscript_slice_axis.v	1

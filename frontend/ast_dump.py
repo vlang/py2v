@@ -28,6 +28,7 @@ import importlib.util
 import json
 import keyword
 import operator
+import re
 import sys
 import os
 import unicodedata
@@ -1101,6 +1102,13 @@ def _mark_isinstance_subjects(tree: ast.Module) -> None:
                 and isinstance(node.args[0], ast.Name)):
             node._subject_class = (subject_class(fn, node.args[0].id, node)
                                    or loop_subject_class(fn, node))
+        elif (fn is not None and isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name) and node.func.id == "type"
+                and len(node.args) == 1 and not node.keywords
+                and isinstance(node.args[0], ast.Name)):
+            # A float parameter may hold an int, a list one a tuple: not these.
+            cls = subject_class(fn, node.args[0].id, node)
+            node._type_class = cls if cls in ("int", "str", "bool") else ""
 
     def visit(node: ast.AST, fn: Optional[ast.AST]) -> None:
         if isinstance(node, fn_types):
@@ -5885,11 +5893,12 @@ def _lower_dataclass_fields(tree: ast.Module) -> None:
 
 def _drop_doctest_runs(tree: ast.Module) -> None:
     """`doctest.testmod()` runs the examples in docstrings, which a translation does not
-    carry: the call is left out."""
+    carry: the call is left out, also as `__import__("doctest").testmod()`."""
     names = {"testmod"} if any(
         isinstance(n, ast.ImportFrom) and n.module == "doctest"
         and any(a.name == "testmod" and a.asname is None for a in n.names)
         for n in ast.walk(tree)) else set()
+    builtin_import = "import" not in _binding_keys(tree, set())  # no user `__import__`
 
     def is_run(stmt: ast.stmt) -> bool:
         if not (isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call)):
@@ -5897,8 +5906,13 @@ def _drop_doctest_runs(tree: ast.Module) -> None:
         func = stmt.value.func
         if isinstance(func, ast.Name):
             return func.id in names
+        receiver = getattr(func, "value", None)
+        if (builtin_import and isinstance(receiver, ast.Call)
+                and getattr(receiver.func, "id", "") == "__import__"
+                and len(receiver.args) == 1 and isinstance(receiver.args[0], ast.Constant)):
+            receiver = ast.Name(id=receiver.args[0].value)  # the module it imports
         return (isinstance(func, ast.Attribute) and func.attr == "testmod"
-                and isinstance(func.value, ast.Name) and func.value.id == "doctest")
+                and isinstance(receiver, ast.Name) and receiver.id == "doctest")
 
     for node in ast.walk(tree):
         for field_name in ("body", "orelse", "finalbody"):
@@ -5906,6 +5920,108 @@ def _drop_doctest_runs(tree: ast.Module) -> None:
             if isinstance(block, list) and any(isinstance(s, ast.stmt) and is_run(s) for s in block):
                 kept = [s for s in block if not (isinstance(s, ast.stmt) and is_run(s))]
                 block[:] = kept or [ast.copy_location(ast.Pass(), block[0])]
+
+
+def _replace_nodes(tree: ast.AST, replacement: Any) -> None:
+    """Put `replacement(node)` in the place of each node of `tree` it gives a node for."""
+    for parent in list(ast.walk(tree)):
+        for field_name, value in ast.iter_fields(parent):
+            values = value if isinstance(value, list) else [value]
+            new = [replacement(v) if isinstance(v, ast.AST) else None for v in values]
+            if any(n is not None for n in new):
+                new = [v if n is None else ast.copy_location(n, v) for n, v in zip(new, values)]
+                setattr(parent, field_name, new if isinstance(value, list) else new[0])
+
+
+def _is_float_text(node: ast.AST) -> bool:
+    """An f-string of one field formatted with a lowercase `e`, `f` or `g` type and at most a
+    sign and a precision: text Python's float() reads and V's lenient `.f64()` reads alike."""
+    field = node.values[0] if isinstance(node, ast.JoinedStr) and len(node.values) == 1 else None
+    spec = getattr(field, "format_spec", None)
+    return (isinstance(field, ast.FormattedValue) and field.conversion == -1
+            and isinstance(spec, ast.JoinedStr) and len(spec.values) == 1
+            and isinstance(spec.values[0], ast.Constant)
+            and re.fullmatch(r"[+-]?(\.[0-9]+)?[efg]", str(spec.values[0].value)) is not None)
+
+
+def _lower_sys_reads(tree: ast.Module) -> None:
+    """`sys.maxsize`, and `maxsize` imported from `sys`, are the literal 2**63 - 1 of a 64-bit
+    CPython, so they take the path of a wide integer literal; `sys.set_int_max_str_digits(0)`
+    is left out, as it lifts a limit no V conversion has; `sys.argv[i]` gets `_argv_item`.
+    Only where the name read is bound by an unconditional import at module level or in the
+    `__main__` block, before it, and nowhere else; and the literal only as a comparison operand,
+    alone or in a constant expression (unary minus, `+` or `-` a literal): py2v's arithmetic on
+    a stored or passed wide value wraps."""
+    imported: Dict[str, Tuple[str, Tuple[int, int]]] = {}
+    guard = [s for f in tree.body if getattr(f, "_main_guard", False) for s in f.body]
+    for node in tree.body + guard:
+        if isinstance(node, ast.Import):
+            wanted = [a for a in node.names if a.name == "sys"]
+        elif isinstance(node, ast.ImportFrom) and node.module == "sys" and not node.level:
+            wanted = [a for a in node.names if a.name == "maxsize"]
+        else:
+            continue
+        for a in wanted:
+            if (a.asname or a.name).lower().strip("_") not in _binding_keys(tree, {id(a)}):
+                imported[a.asname or a.name] = (a.name, (node.lineno, node.col_offset))
+    parents = {id(child): parent for parent in ast.walk(tree)
+               for child in ast.iter_child_nodes(parent)}
+
+    def reads(name: ast.AST, what: str) -> bool:
+        found = imported.get(name.id) if isinstance(name, ast.Name) else None
+        return found is not None and found[0] == what and found[1] < (name.lineno, name.col_offset)
+
+    def compared(node: ast.AST) -> bool:
+        parent = parents.get(id(node))
+        while isinstance(parent, ast.UnaryOp) or (
+                isinstance(parent, ast.BinOp) and isinstance(parent.op, (ast.Add, ast.Sub))
+                and isinstance(parent.right if parent.left is node else parent.left, ast.Constant)):
+            node, parent = parent, parents.get(id(parent))
+        return isinstance(parent, ast.Compare)
+
+    def replacement(node: ast.AST) -> Optional[ast.AST]:
+        call = getattr(node, "value", None)
+        if (isinstance(node, ast.Expr) and isinstance(call, ast.Call) and not call.keywords
+                and getattr(call.func, "attr", "") == "set_int_max_str_digits"
+                and reads(getattr(call.func, "value", None), "sys") and len(call.args) == 1
+                and isinstance(call.args[0], ast.Constant) and call.args[0].value == 0
+                and type(call.args[0].value) is int):
+            return ast.Pass()
+        if isinstance(node, ast.Subscript) and reads(getattr(node.value, "value", None), "sys"):
+            node._argv_item = node.value.attr == "argv" and not isinstance(node.slice, ast.Slice)
+        name, module = ((node.value, "sys") if isinstance(node, ast.Attribute)
+                        and node.attr == "maxsize" else (node, "maxsize"))
+        if (reads(name, module) and isinstance(getattr(node, "ctx", None), ast.Load)
+                and compared(node)):
+            return ast.Constant(value=9223372036854775807, kind=None)
+        return None
+
+    _replace_nodes(tree, replacement)
+
+
+def _name_declared_classes(tree: ast.Module, project: Optional[ProjectFacts]) -> None:
+    """`type(x).__name__`, and `type(x)` as a whole f-string field, become CPython's text
+    where `_mark_isinstance_subjects` set `_type_class`. Only in a single-file translation
+    of a module that binds no `type`, defines no class and imports nothing that makes a
+    subclass of int or str (an IntEnum member is translated as a plain int)."""
+    plain = ("__future__", "doctest", "math", "sys", "typing")
+    if project is not None or "type" in _binding_keys(tree, set()) or any(
+            isinstance(n, ast.ClassDef)
+            or isinstance(n, ast.Import) and any(a.name not in plain for a in n.names)
+            or isinstance(n, ast.ImportFrom) and (n.level or n.module not in plain)
+            for n in ast.walk(tree)):
+        return
+
+    def replacement(node: ast.AST) -> Optional[ast.expr]:
+        cls = getattr(getattr(node, "value", None), "_type_class", "")
+        if (cls and isinstance(node, ast.Attribute) and node.attr == "__name__"
+                and isinstance(node.ctx, ast.Load)):
+            return ast.Constant(value=cls, kind=None)
+        if cls and isinstance(node, ast.FormattedValue) and node.format_spec is None:
+            return ast.Constant(value=f"<class '{cls}'>", kind=None)
+        return None
+
+    _replace_nodes(tree, replacement)
 
 
 def _runtime_call(name: str, args: List[ast.expr], like: ast.AST) -> ast.expr:
@@ -7496,8 +7612,12 @@ def _lower_dynamic_values(tree: ast.Module, table: Optional[symbols.SymbolTable]
                     if len(node.args) == 2 and not node.keywords:
                         node._api = "__py2v__.int_base"
                     elif (len(node.args) == 1 and not node.keywords
-                          and _truth_kind(node.args[0], facts) == "str"):
+                          and (_truth_kind(node.args[0], facts) == "str"
+                               or getattr(node.args[0], "_argv_item", False))):
                         node._api = "__py2v__.int_text"
+                if (node.func.id == "float" and len(node.args) == 1 and not node.keywords
+                        and _is_float_text(node.args[0])):
+                    node._api = "__py2v__.float_text"
             mark_integer_key_max(node)
             if is_native_list_index and isinstance(node.func, ast.Attribute):
                 return native_call("native_list_index", [node.func.value, node.args[0]], node, "int")
@@ -10830,6 +10950,8 @@ def process_file(file_path: str, project: Optional[ProjectFacts] = None) -> str:
     _plan_condition_walruses(tree)
 
     _drop_doctest_runs(tree)
+    _lower_sys_reads(tree)
+    _name_declared_classes(tree, project)
     _lower_dataclass_fields(tree)
     _state_module_name(tree, project.module_name if project is not None else None)
 

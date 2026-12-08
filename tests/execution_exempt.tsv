@@ -89,6 +89,9 @@ sqlite_row_comprehension	needs-sqlite	V cannot link thirdparty/sqlite.	windows
 sqlite_row_unpack	needs-sqlite	V cannot link thirdparty/sqlite.	windows
 sqlite_runtime	needs-sqlite	V cannot link thirdparty/sqlite.	windows
 sqlite_untyped_handles	needs-sqlite	V cannot link thirdparty/sqlite.	windows
+std_decl_maxsize_stored	does-not-compile	undefined variable: `sys` (sys.maxsize is inlined only in comparisons: py2v arithmetic on a stored wide value wraps)
+std_decl_sys_before_import	does-not-compile	undefined ident: `sys` (read before its import; CPython raises NameError)
+std_decl_user_float	does-not-compile	cannot cast string to `f64` (a user-defined float is not the builtin)
 stdio	does-not-compile	undefined ident: `sys`
 subparser_nonargparse	does-not-compile	cannot use `CustomBuilder` as `Any` in argument 1 to `add_custom_py`
 subscript_slice_axis	does-not-compile	field `start` does not exist or have the same type in these sumtype `pyrt.Value` variants:
