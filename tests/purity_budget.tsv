@@ -43,6 +43,12 @@ dict_local_inferred_writes.v	6
 dict_widen_local.v	6
 dict_widen_reassign.v	4
 divmod_value.v	5
+dyn_attr_append_int.v	5
+dyn_attr_compare_add.v	18
+dyn_attr_index.v	7
+dyn_attr_iterate.v	18
+dyn_attr_local_mixed.v	19
+dyn_attr_return_int.v	12
 dyn_sink_key.v	10
 dyn_sink_param.v	10
 dyn_sink_tuple_dict_value.v	5
@@ -250,7 +256,7 @@ std_decl_argv_int.v	1
 subparser_nonargparse.v	5
 subparser_parameter.v	5
 subscript_slice_axis.v	1
-super_calls.v	1
+super_calls.v	2
 test_star.v	1
 text_index.v	6
 triangle_buggy.v	7

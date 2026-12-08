@@ -11054,6 +11054,12 @@ fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type
 		helper := t.runtime_helper('native_map_pop')
 		return '${helper}(mut ${t.visit_expr(original.func.value)}, ${t.visit_expr(original.args[0])})'
 	}
+	if original.api == '__py2v__.any_value' && original.args.len == 1 {
+		// The file's alias of a runtime value: it carries the Python operators.
+		t.uses_any_operators = true
+		value := t.visit_expr(original.args[0])
+		return if value.starts_with('Any(') { value } else { 'Any(${value})' }
+	}
 	if original.api == '__py2v__.required_text' && original.args.len == 1 {
 		value := t.visit_expr(original.args[0])
 		return "(${value} or { panic('unreachable None after string narrowing') })"

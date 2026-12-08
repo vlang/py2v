@@ -56,5 +56,5 @@ pub fn py2v_new_custom_error(msg Any) CustomError {
 
 fn main() {
 	c := py2v_new_child('x')
-	println(c.greet())
+	println(pyrt.str(c.greet()))
 }
