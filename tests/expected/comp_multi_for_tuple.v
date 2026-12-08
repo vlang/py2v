@@ -60,7 +60,7 @@ fn average_mode(xs []int) {
 			py2v_comp5 << xs[i]
 		}
 	}
-	println(py2v_distinct1(py2v_comp5).sorted())
+	println('${py2v_distinct1(py2v_comp5).sorted()}')
 }
 
 fn mixed(xs []int, t []int) []int {
@@ -87,7 +87,7 @@ fn zipped_set(a []int, b []int) {
 		y := py2v_zip_second6[py2v_zip_index8]
 		py2v_comp7 << py2v_integer_mul1(x, y, 'comp_multi_for_tuple.py:30', 'multiplication')
 	}
-	println(py2v_distinct1(py2v_comp7).sorted())
+	println('${py2v_distinct1(py2v_comp7).sorted()}')
 }
 
 fn keys_set(d map[string]int) {
@@ -97,7 +97,7 @@ fn keys_set(d map[string]int) {
 			py2v_comp8 << k
 		}
 	}
-	println(py2v_distinct1(py2v_comp8).sorted())
+	println('${py2v_distinct1(py2v_comp8).sorted()}')
 }
 
 @[noreturn]

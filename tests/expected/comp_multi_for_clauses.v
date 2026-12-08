@@ -57,7 +57,7 @@ fn products(xs []int, ys []int) {
 			py2v_comp5 << py2v_integer_mul1(a, b, 'comp_multi_for_clauses.py:18', 'multiplication')
 		}
 	}
-	println(py2v_distinct1(py2v_comp5).sorted())
+	println('${py2v_distinct1(py2v_comp5).sorted()}')
 }
 
 fn unique_pairs(s []string, t []string) int {

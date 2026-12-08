@@ -7,6 +7,7 @@ await_wrappers	differs	Line 1: CPython starts a traceback for asyncio.run() insi
 bound_append_rebound	does-not-compile	unknown function: py2v_unsupported_bound_append_receiver_identity
 builtin_exit	needs-input	Requires an exit mode argument. The dedicated exit checks supply all modes.
 comment_unsupported	does-not-compile	undefined ident: `key`
+comp_multi_for_review_mixed_numeric_refusal	does-not-compile	unknown function: py2v_unsupported_sorted_mixed_numeric_set
 complex	does-not-compile	invalid number of operand for `+`. Only one allowed on each side.
 comprehension_identifier_replace	does-not-compile	type `Box` has no field named `it`.
 contextlib_cm	does-not-compile	cannot use `Any` as `string` in argument 1 to `os.open`
