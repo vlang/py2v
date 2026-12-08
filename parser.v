@@ -1332,6 +1332,8 @@ fn parse_subscript(m map[string]json2.Any) Subscript {
 		loc:           parse_location(m)
 		v_annotation:  parse_type_annotation(m)
 		is_annotation: m['is_annotation'] or { json2.Any(false) }.bool()
+		key_read:      (m['key_read'] or { json2.Any('') }).str()
+		route:         (m['route'] or { json2.Any(0) }).int()
 	}
 }
 

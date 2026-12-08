@@ -31,7 +31,12 @@ fn schema(name string, count int) map[string]Any {
 fn main_func_py() ! {
 	s := schema('capsule', 2)
 	println(json.dumps(pyrt.box(s), sort_keys: true)!)
-	println(pyrt.str(pyrt.item_at(pyrt.item_at(s['properties'], pyrt.box('limit')), pyrt.box('default'))))
+	println(pyrt.str(pyrt.item_at(pyrt.item_at(s[py2v_map_key1(s, 'properties')], pyrt.box('limit')), pyrt.box('default'))))
+}
+
+fn py2v_map_key1[K, V](m map[K]V, key K) K {
+	if key !in m { pyrt.fail(pyrt.key_error(pyrt.box(key))) }
+	return key
 }
 
 fn py2v_entry1() ! {

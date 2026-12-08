@@ -12,12 +12,17 @@ fn main_func_py() ! {
 	}
 	rows := [pyrt.box(source), pyrt.box(0)]
 	source.items << 2
-	println((pyrt.length(records['list'])).str() + ' ' + (pyrt.length(rows[0])).str())
-	pyrt.call_method(pyrt.box(records['list']), 'append', [pyrt.box(3)])!
+	println((pyrt.length(records[py2v_map_key1(records, 'list')])).str() + ' ' + (pyrt.length(rows[0])).str())
+	pyrt.call_method(pyrt.box(records[py2v_map_key1(records, 'list')]), 'append', [pyrt.box(3)])!
 	pyrt.call_method(pyrt.box(rows[0]), 'append', [pyrt.box(4)])!
 	println(source.items.str())
 	pyrt.set_index(rows[0], pyrt.box(0), pyrt.box(9))
 	println(source.items.str())
+}
+
+fn py2v_map_key1[K, V](m map[K]V, key K) K {
+	if key !in m { pyrt.fail(pyrt.key_error(pyrt.box(key))) }
+	return key
 }
 
 fn py2v_entry1() ! {

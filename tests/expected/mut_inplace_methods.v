@@ -1,6 +1,7 @@
 module main
 
 import math
+import pyrt
 
 fn sorted_copy(values []int) []int {
 	mut result := values[..].clone()
@@ -35,7 +36,7 @@ fn group(numbers []int) map[int][]int {
 		if (key !in groups) {
 			groups[key] = []
 		}
-		groups[key] << number
+		groups[py2v_map_key1(groups, key)] << number
 	}
 	return groups
 }
@@ -66,6 +67,11 @@ fn py2v_integer_add1(a int, b int, site string, operation string) int {
 	min := -max - 1
 	if (b > 0 && a > max - b) || (b < 0 && a < min - b) { py2v_integer_overflow1(site, operation) }
 	return a + b
+}
+
+fn py2v_map_key1[K, V](m map[K]V, key K) K {
+	if key !in m { pyrt.fail(pyrt.key_error(pyrt.box(key))) }
+	return key
 }
 
 fn main() {

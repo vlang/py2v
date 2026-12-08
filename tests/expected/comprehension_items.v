@@ -1,11 +1,12 @@
 module main
 
+import pyrt
 import math
 
 fn show(small map[string]int, big map[string]int, rank int) {
 	mut py2v_comp1 := []bool{}
 	for k, v_ in small {
-		py2v_comp1 << big[k] >= v_
+		py2v_comp1 << py2v_map_get1[string, int](big, k) >= v_
 	}
 	println(if py2v_comp1.all(it) { 'True' } else { 'False' })
 	mut py2v_comp2 := []string{}
@@ -61,6 +62,10 @@ fn show(small map[string]int, big map[string]int, rank int) {
 		py2v_comp6 << '${k}=${v_}'
 	}
 	println(py2v_comp6.join(', '))
+}
+
+fn py2v_map_get1[K, V](m map[K]V, key K) V {
+	return m[key] or { pyrt.fail(pyrt.key_error(pyrt.box(key))) }
 }
 
 @[noreturn]

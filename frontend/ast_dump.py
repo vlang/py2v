@@ -2744,6 +2744,10 @@ def _node_to_dict(node: ast.AST, mutable_vars: Set[str],
         result["value"] = _node_to_dict(node.value, mutable_vars, redefined, ctx)
         result["slice"] = _node_to_dict(node.slice, mutable_vars, redefined, ctx)
         result["ctx"] = {"node_type": type(node.ctx).__name__}
+        if hasattr(node, "_key_read"):
+            route = -1 if hasattr(node, "_propagate") else getattr(node, "_guard", 0)
+            if route or not hasattr(node, "_exposed"):  # else a handler waits: keep V's read
+                result.update(key_read=node._key_read, route=route)
 
     elif isinstance(node, ast.Starred):
         result["value"] = _node_to_dict(node.value, mutable_vars, redefined, ctx)
@@ -7987,7 +7991,14 @@ def _plan_error_propagation(tree: ast.Module, table: Optional[symbols.SymbolTabl
     if table is None:
         return
     api = _runtime_api()
-    for node in ast.walk(tree):
+    nodes = list(ast.walk(tree))
+    # defaultdict and Counter answer any key: where one is named, trust only once-bound displays
+    lenient = any(getattr(n, key, "") in ("defaultdict", "Counter", "DefaultDict")
+                  for n in nodes for key in ("id", "attr", "name"))
+    displays = {t._binding for n in nodes if isinstance(n, ast.Assign) for t in n.targets
+                if isinstance(n.value, ast.Dict) and hasattr(t, "_binding")}
+    updated = {n.target for n in nodes if isinstance(n, ast.AugAssign)}
+    for node in nodes:
         # `items.pop(i)` on a list raises IndexError when the list is empty or `i` is out
         # of range; like `int(text)`, it makes a function fallible only where a handler
         # may take the error
@@ -7996,6 +8007,17 @@ def _plan_error_propagation(tree: ast.Module, table: Optional[symbols.SymbolTabl
                 and not any(isinstance(arg, ast.Starred) for arg in node.args)
                 and not getattr(node, "_api", "") and _truth_kind(node.func.value, facts) == "list"):
             node._api = "__py2v__.list_pop"
+        # a missing key raises KeyError: "load", "once" (a call in the container) or "store"
+        if (not isinstance(node, ast.Subscript) or isinstance(node.slice, (ast.Slice, ast.Tuple))
+                or (isinstance(node.ctx, ast.Store) and node not in updated)
+                or facts is None or _truth_kind(node.value, facts) != "dict"
+                or lenient and (getattr(node.value, "_binding", None) not in displays
+                                or len(table.bindings[node.value._binding].sites) != 1)):
+            continue
+        if not any(isinstance(n, (ast.Call, ast.NamedExpr)) for n in ast.walk(node.value)):
+            node._key_read = "load" if isinstance(node.ctx, ast.Load) else "store"
+        elif isinstance(node.ctx, ast.Load):
+            node._key_read = "once"
     candidates: Dict[int, ast.FunctionDef] = {}
 
     def candidate_for(stmt: ast.stmt, existing: Set[str]) -> Optional[int]:
@@ -8232,7 +8254,7 @@ def _plan_error_propagation(tree: ast.Module, table: Optional[symbols.SymbolTabl
                 for child in node.orelse:
                     walk(child)
                 return
-            if isinstance(node, (ast.Call, ast.Raise)):
+            if isinstance(node, (ast.Call, ast.Raise)) or hasattr(node, "_key_read"):
                 found.append(node)
             for child in ast.iter_child_nodes(node):
                 walk(child)
@@ -8250,7 +8272,7 @@ def _plan_error_propagation(tree: ast.Module, table: Optional[symbols.SymbolTabl
             if isinstance(child, closed) or isinstance(child, ast.Try) \
                     or type(child).__name__ == "TryStar":
                 return
-            if isinstance(child, (ast.Call, ast.Raise)):
+            if isinstance(child, (ast.Call, ast.Raise)) or hasattr(child, "_key_read"):
                 found.append(child)
             for inner in ast.iter_child_nodes(child):
                 walk(inner)
@@ -8383,9 +8405,47 @@ def _plan_error_propagation(tree: ast.Module, table: Optional[symbols.SymbolTabl
                 return True
         return False
 
+    # A KeyError handler may be waiting on its `try` body and on whatever that body names.
+    named = {n.name: [n] for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.ClassDef))}
+    own = set(named)
+    catching = [n for n in ast.walk(tree) if isinstance(n, ast.Try) and any(
+        not names or {"KeyError", "LookupError", "Exception", "BaseException"} & {*names}
+        for names in map(handler_classes, n.handlers))]
+    pending = [stmt for node in catching for stmt in node.body]
+    while pending:
+        for node in ast.walk(pending.pop()):
+            node._exposed = True
+            pending += named.pop(getattr(node, "id", getattr(node, "attr", "")), [])
+
+    def reorders(expr: ast.AST) -> bool:
+        """Whether V could run a later `or` block before a call that already wraps one."""
+        waits = {n for n in ast.walk(expr) for f in [getattr(n, "func", None)]
+                 if getattr(f, "id", getattr(f, "attr", "")) in own
+                 or {"_key_read", "_exposed"} <= vars(n).keys()}
+        return any((n.lineno, n.col_offset) >= (c.end_lineno, c.end_col_offset)
+                   for n in waits for c in waits if isinstance(c, ast.Call)
+                   for a in c.args + c.keywords for m in ast.walk(a)
+                   if isinstance(m, (ast.Call, ast.Subscript)))
+
+    # Checked operations raise concrete V errors, which have no KeyError to hand on.
+    routes = bool(catching) and not any(
+        getattr(n, "_api", "").startswith("__py2v__.checked_") and "text" not in n._api
+        or isinstance(n, (ast.BinOp, ast.Compare, ast.Call, ast.JoinedStr)) and reorders(n)
+        for n in ast.walk(tree))
+
+    def hides_a_name(node: ast.Try) -> bool:
+        """Whether a guard's block would take the declaration of a name read outside it."""
+        inside = {n for stmt in node.body for n in ast.walk(stmt)}
+        names = {n for n in ast.walk(tree) if isinstance(n, ast.Name) and hasattr(n, "_binding")}
+        old = {n._binding for n in names if n.lineno < node.lineno and isinstance(n.ctx, ast.Store)}
+        taken = {n._binding for n in names & inside if isinstance(n.ctx, ast.Store)} - old
+        return any(n._binding in taken for n in names - inside)
+
     fallible: Set[int] = set()
 
     def can_fail(call: ast.AST, may_reach_handler: bool = True) -> bool:
+        if isinstance(call, ast.Subscript):
+            return may_reach_handler and routes
         if isinstance(call, ast.Raise):
             # a bare `raise` is planned with the handler it stands in
             return call.exc is not None and raised_class(call) != ""
@@ -8440,9 +8500,9 @@ def _plan_error_propagation(tree: ast.Module, table: Optional[symbols.SymbolTabl
             return True
         # a guarded failure that no handler of its `try` is sure to take leaves the function
         for t in tries_of(fn.body):
-            if not any(can_fail(c) for c in body_calls(t)):
+            if not (failing := [c for c in body_calls(t) if can_fail(c)]):
                 continue
-            if not takes_every_exception(t):
+            if not takes_every_exception(t) and {*map(type, failing)} != {ast.Subscript}:
                 return True
             if any(isinstance(c, ast.Raise) and c.exc is None
                    for h in t.handlers for c in calls_in(h.body, False)):
@@ -8464,6 +8524,9 @@ def _plan_error_propagation(tree: ast.Module, table: Optional[symbols.SymbolTabl
             guarded = [c for c in body_calls(node) if can_fail(c)]
             classes = [handler_classes(h) for h in node.handlers]
             if not guarded or any(c is None for c in classes):
+                continue
+            if all(isinstance(c, ast.Subscript) for c in guarded) and (
+                    node not in catching or hides_a_name(node)):
                 continue
             if getattr(node, "_guard", 0):
                 continue  # reached again through an enclosing scope's walk
@@ -8582,6 +8645,8 @@ def _plan_native_exceptions(tree: ast.Module, table: symbols.SymbolTable,
     helpers: List[Tuple[ast.Call, str]] = []
     annotations: List[Tuple[ast.expr, str]] = []
     for node in nodes:
+        if hasattr(node, "_key_read") and {"_guard", "_propagate"} & vars(node).keys():
+            return False  # a routed missing key is the runtime's KeyError
         if isinstance(node, ast.Call):
             name = getattr(node, "_api", "")
             runtime = api.get(name) or api.get("__pyrt__." + name)

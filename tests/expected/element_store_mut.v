@@ -47,8 +47,8 @@ fn main_func() {
 	mut counts := map[string]int{
 		'x': 1
 	}
-	counts['x'] += 1
-	println(counts['x'])
+	counts[py2v_map_key1(counts, 'x')] += 1
+	println(py2v_map_get1[string, int](counts, 'x'))
 	mut grid := [[1, 2], [3, 4]]
 	grid[0][1] = 5
 	grid[1][0] = py2v_integer_mul1(grid[1][0], 3, 'element_store_mut.py:28', 'multiplication')
@@ -63,8 +63,17 @@ fn main_func() {
 	mut lists := map[string][]int{
 		'a': [1, 2]
 	}
-	lists['a'][1] = 9
-	println(lists['a'])
+	lists[py2v_map_key1(lists, 'a')][1] = 9
+	println(lists[py2v_map_key1(lists, 'a')])
+}
+
+fn py2v_map_key1[K, V](m map[K]V, key K) K {
+	if key !in m { pyrt.fail(pyrt.key_error(pyrt.box(key))) }
+	return key
+}
+
+fn py2v_map_get1[K, V](m map[K]V, key K) V {
+	return m[key] or { pyrt.fail(pyrt.key_error(pyrt.box(key))) }
 }
 
 @[noreturn]

@@ -1,14 +1,16 @@
 module main
 
+import pyrt
+
 fn native_text() {
 	record := map[string]string{
 		'full':  'text'
 		'empty': ''
 	}
-	if record['full'] != '' {
+	if py2v_map_get1[string, string](record, 'full') != '' {
 		println('native')
 	}
-	println(if !(record['empty'] != '') { 'True' } else { 'False' })
+	println(if !(py2v_map_get1[string, string](record, 'empty') != '') { 'True' } else { 'False' })
 }
 
 fn report(items []int, data map[string]int) {
@@ -29,6 +31,10 @@ fn report(items []int, data map[string]int) {
 			'default': 7
 		})
 	}).len)
+}
+
+fn py2v_map_get1[K, V](m map[K]V, key K) V {
+	return m[key] or { pyrt.fail(pyrt.key_error(pyrt.box(key))) }
 }
 
 fn main() {

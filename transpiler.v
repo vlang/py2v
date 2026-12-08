@@ -36,6 +36,7 @@ mut:
 	call_signatures        map[string]FunctionDef
 	module_safe_signatures map[string]FunctionDef
 	module_scalar_defaults map[string]int
+	module_dicts           map[string]Expr // a constant dict's display or annotation
 	module_functions       map[string]bool
 	default_import_names   map[string]bool
 	call_before_def        map[string]bool
@@ -523,6 +524,7 @@ pub fn (mut t VTranspiler) visit_module(node Module) string {
 	mut signatures := map[string]FunctionDef{}
 	mut module_defs := map[string][]FunctionDef{}
 	t.module_scalar_defaults = map[string]int{}
+	t.module_dicts = map[string]Expr{}
 	for stmt in node.body {
 		match stmt {
 			FunctionDef {
@@ -533,6 +535,9 @@ pub fn (mut t VTranspiler) visit_module(node Module) string {
 				}
 			}
 			Assign {
+				if stmt.targets.len == 1 && stmt.targets[0] is Name && stmt.value is Dict {
+					t.module_dicts[stmt.targets[0].id] = stmt.value
+				}
 				if stmt.targets.len == 1 && stmt.targets[0] is Name && call_literal_default(stmt.value) {
 					name := stmt.targets[0].id
 					if name in node.module_consts {
@@ -542,6 +547,7 @@ pub fn (mut t VTranspiler) visit_module(node Module) string {
 			}
 			AnnAssign {
 				if stmt.target is Name && stmt.target.id in node.module_consts {
+					t.module_dicts[stmt.target.id] = *stmt.annotation
 					if value := stmt.value {
 						if call_literal_default(*value) {
 							t.module_scalar_defaults[stmt.target.id] = stmt.loc.lineno
@@ -2076,6 +2082,18 @@ fn (mut t VTranspiler) runtime_helper_declaration(kind string) string {
 				"\t\treturn IError(Py2vErrorIndexError{ data: Py2vErrorData{ args: Py2vErrorArgs{ values: [Py2vErrorArg('list index out of range')] } } })\n" +
 				'\t}\n\treturn items[position]\n}'
 		}
+		'map_get', 'map_get_checked', 'map_key', 'map_key_checked' {
+			// No `or {}` stands at a call: V runs such a block ahead of the rest of its statement.
+			checked := kind.ends_with('_checked')
+			raised := 'pyrt.key_error(pyrt.box(key))'
+			miss := if checked { 'return ${raised}' } else { 'pyrt.fail(${raised})' }
+			result, body := if kind.starts_with('map_get') {
+				'V', 'return m[key] or { ${miss} }'
+			} else {
+				'K', 'if key !in m { ${miss} }\n\treturn key'
+			}
+			'fn ${name}[K, V](m map[K]V, key K) ${if checked { '!' } else { '' }}${result} {\n\t${body}\n}'
+		}
 		'list_pop', 'list_pop_checked' {
 			// Python's list.pop: an index from the end when negative, IndexError when out of range.
 			fail := if kind == 'list_pop' {
@@ -2971,7 +2989,7 @@ fn (mut t VTranspiler) emit_delete_target(target Expr) []string {
 			index := t.visit_expr(sub.slice)
 			coll_type := t.infer_expr_type(sub.value)
 			if coll_type.starts_with('map[') || sub.value is Dict {
-				return ['${base}.delete(${index})']
+				return ['${base}.delete(${t.map_read(sub, 'map_key', base, index)})']
 			}
 			if coll_type.starts_with('[]') || coll_type == 'array' || sub.value is List {
 				return ['${base}.delete(${index})']
@@ -5587,7 +5605,7 @@ fn (mut t VTranspiler) captured_aug_assign(node AugAssign, op_type string) strin
 		} else {
 			lines << 'mut ${container} := &(${t.visit_expr(*sub.value)})'
 		}
-		lines << '${index} := ${t.visit_expr(*sub.slice)}'
+		lines << '${index} := ${t.map_read(sub, 'map_key', '*${container}', t.visit_expr(*sub.slice))}'
 		// Negative indices are interpreted afresh at the store, as in Python.
 		if t.infer_expr_type(*sub.value).starts_with('[]') {
 			target = '(*${container})[if ${index} < 0 { ${container}.len + ${index} } else { ${index} }]'
@@ -9267,7 +9285,7 @@ pub fn (mut t VTranspiler) visit_expr_stmt(node ExprStmt) string {
 	if result.len == 0 {
 		return ''
 	}
-	if expr_is_conversion(result) {
+	if expr_is_conversion(result) || (node.value is Subscript && node.value.key_read != '') {
 		return '_ = ${result}'
 	}
 	return result
@@ -12963,6 +12981,48 @@ fn (mut t VTranspiler) emit_string_index(value string, index Expr, catchable boo
 	return '(${helper}(${value}, ${numeric_offset}, none) or { panic(err) })'
 }
 
+// emitted_type is the V type py2v declared for a container, struct fields included.
+fn (mut t VTranspiler) emitted_type(container Expr) string {
+	typ := t.infer_expr_type(container)
+	if typ != '' || (container is Name && t.is_bound_in_scope(container.id)) {
+		return typ
+	}
+	return match container {
+		Attribute {
+			own := container.value is Name && container.value.id == 'self'
+			owner := if own { t.current_class_name } else { t.emitted_type(container.value) }
+			(t.class_field_types[owner][container.attr] or { return '' })[1]
+		}
+		Subscript { t.emitted_type(container.value).all_after(']') }
+		Name {
+			made := t.module_dicts[container.id] or { return '' }
+			if made is Dict { t.infer_expr_type(made) } else { t.annotation_typename(made) }
+		}
+		else { '' }
+	}
+}
+
+// checkable_map reports a V map whose keys have a repr that a KeyError can show.
+fn checkable_map(typ string) bool {
+	return typ.starts_with('map[') && typ[4..].all_before(']') in ['string', 'int', 'i64', 'bool']
+}
+
+// map_read calls the dict read helper `kind`. V can lose the value type map_get returns.
+fn (mut t VTranspiler) map_read(node Subscript, kind string, container string, key string) string {
+	typ := t.emitted_type(node.value)
+	if node.key_read == '' || !checkable_map(typ) {
+		return key
+	}
+	t.add_using('pyrt')
+	types := if kind == 'map_get' { '[${typ[4..].replace_once(']', ', ')}]' } else { '' }
+	helper := t.runtime_helper(if node.route == 0 { kind } else { kind + '_checked' })
+	call := '${helper}${types}(${container}, ${key})'
+	if node.route <= 0 {
+		return call + if node.route < 0 { '!' } else { '' }
+	}
+	return t.guarded_call('(${call} or { pyrt.fail(err) })', node.route, false)
+}
+
 // visit_subscript emits V code for subscript access (Subscript).
 pub fn (mut t VTranspiler) visit_subscript(node Subscript) string {
 	value := as_receiver(t.visit_expr(node.value))
@@ -13008,8 +13068,19 @@ pub fn (mut t VTranspiler) visit_subscript(node Subscript) string {
 		}
 	}
 
+	if node.key_read != '' && checkable_map(t.emitted_type(node.value)) {
+		scalar := t.emitted_type(node.value).all_after(']') in ['string', 'int', 'i64', 'f64',
+			'bool']
+		if scalar && node.key_read != 'store' {
+			return t.map_read(node, 'map_get', value, t.visit_expr(node.slice))
+		}
+		if node.key_read != 'once' {
+			return '${value}[${t.map_read(node, 'map_key', value, t.visit_expr(node.slice))}]'
+		}
+	}
+
 	// Handle negative indexing - V doesn't support negative indices
-	if node.slice is UnaryOp {
+	if node.slice is UnaryOp && node.key_read == '' {
 		unary := node.slice as UnaryOp
 		if unary.op is USub {
 			if unary.operand is Constant {

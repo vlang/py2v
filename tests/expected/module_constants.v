@@ -1,5 +1,7 @@
 module main
 
+import pyrt
+
 const seconds_per_minute_ = 60
 
 const max_size = 3
@@ -24,7 +26,7 @@ fn pick(i int) string {
 }
 
 fn scale(unit string) int {
-	return units[unit]
+	return py2v_map_get1[string, int](units, unit)
 }
 
 @[noreturn]
@@ -42,6 +44,10 @@ fn py2v_integer_mul1(a int, b int, site string, operation string) int {
 		py2v_integer_overflow1(site, operation)
 	}
 	return a * b
+}
+
+fn py2v_map_get1[K, V](m map[K]V, key K) V {
+	return m[key] or { pyrt.fail(pyrt.key_error(pyrt.box(key))) }
 }
 
 fn main() {

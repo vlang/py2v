@@ -18,7 +18,7 @@ fn nested_int() {
 			'title': 'bea'
 		}
 	}
-	println(records[1]['title'].to_upper())
+	println(py2v_map_get1[string, string](records[py2v_map_key1(records, 1)], 'title').to_upper())
 }
 
 fn nested_lookup() {
@@ -27,7 +27,7 @@ fn nested_lookup() {
 			'title': 'gia'
 		}
 	}
-	row := records['entry']
+	row := records[py2v_map_key1(records, 'entry')]
 	println((row['title'] or { '' }).to_upper())
 }
 
@@ -38,12 +38,12 @@ fn shared_value() {
 	mut records := map[string]map[string]int{
 		'row': original
 	}
-	records['row']['count'] = 2
-	println(original['count'])
+	records[py2v_map_key1(records, 'row')]['count'] = 2
+	println(py2v_map_get1[string, int](original, 'count'))
 }
 
 fn bare_parameter_py(records map[string]string) ! {
-	println(pyrt.str(pyrt.call_method(pyrt.box(records['title']), 'upper', [])!))
+	println(pyrt.str(pyrt.call_method(pyrt.box(py2v_map_get1[string, string](records, 'title')), 'upper', [])!))
 }
 
 fn explicit_runtime_py(records map[string]Any) ! {
@@ -67,7 +67,7 @@ fn declared_float() {
 	records := map[string]f64{
 		'value': 1.5
 	}
-	println(py2v_float_text1(records['value']))
+	println(py2v_float_text1(py2v_map_get1[string, f64](records, 'value')))
 }
 
 fn rebound() {
@@ -77,13 +77,22 @@ fn rebound() {
 	records = {
 		'title': 'kay'
 	}
-	println(pyrt.str(records['title']))
+	println(pyrt.str(records[py2v_map_key1(records, 'title')]))
 }
 
 fn bare_return() map[string]string {
 	return {
 		'title': 'eli'
 	}
+}
+
+fn py2v_map_key1[K, V](m map[K]V, key K) K {
+	if key !in m { pyrt.fail(pyrt.key_error(pyrt.box(key))) }
+	return key
+}
+
+fn py2v_map_get1[K, V](m map[K]V, key K) V {
+	return m[key] or { pyrt.fail(pyrt.key_error(pyrt.box(key))) }
 }
 
 fn py2v_float_text1[T](value T) string {
@@ -124,7 +133,7 @@ fn py2v_entry1() ! {
 	println(pyrt.str(pyrt.call_method(pyrt.box(Any(pyrt.map_get(empty_runtime(), 'title', pyrt.box('')))), 'upper', [])!))
 	declared_float()
 	rebound()
-	println(pyrt.str(pyrt.call_method(pyrt.box(bare_return()['title']), 'upper', [])!))
+	println(pyrt.str(pyrt.call_method(pyrt.box(py2v_map_get1[string, string](bare_return(), 'title')), 'upper', [])!))
 }
 
 fn main() {
