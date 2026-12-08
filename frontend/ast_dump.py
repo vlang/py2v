@@ -6199,13 +6199,31 @@ def _mark_declared_callees(tree: ast.Module, table: Optional[symbols.SymbolTable
                  and not fn.decorator_list and not _is_generator(fn)}
     functions.pop(None, None)
     classes = [node for node in nodes if isinstance(node, ast.ClassDef)]
+    # An unrebound x = Class(...) gives an exact local receiver class without
+    # guessing from runtime values or the spelling of the method name.
+    declared_classes = {stable(cls): cls for cls in classes}
+    declared_classes.pop(None, None)
+    instances: dict[int, int] = {}
+    for assign in nodes:
+        if (isinstance(assign, ast.Assign) and len(assign.targets) == 1
+                and isinstance(assign.targets[0], ast.Name)
+                and isinstance(assign.value, ast.Call)
+                and isinstance(assign.value.func, ast.Name)):
+            instance_id = stable(assign.targets[0])
+            class_id = stable(assign.value.func)
+            if instance_id is not None and class_id in declared_classes:
+                instances[instance_id] = class_id
     names = [item.name for cls in classes for item in cls.body
              if isinstance(item, ast.FunctionDef)]
     methods: dict[tuple[int, str], ast.FunctionDef] = {}
+    named_methods: dict[tuple[int, str], ast.FunctionDef] = {}
     for cls in classes:
         own = {item.name: item for item in cls.body if isinstance(item, ast.FunctionDef)
                and names.count(item.name) == 1 and not item.decorator_list
                and not _is_generator(item)}
+        cls_id = stable(cls)
+        if cls_id is not None:
+            named_methods.update({(cls_id, name): fn for name, fn in own.items()})
         for item in cls.body:
             if isinstance(item, ast.FunctionDef) and item.args.args and not item.decorator_list:
                 receiver = stable(item.args.args[0])
@@ -6218,15 +6236,18 @@ def _mark_declared_callees(tree: ast.Module, table: Optional[symbols.SymbolTable
         elts = node.targets[0].elts
         bound = {elt.id for elt in elts if isinstance(elt, ast.Name)}
         # V's multiple assignment must not move a base that an earlier target rebinds.
-        if not all(isinstance(elt, ast.Name) or isinstance(elt, ast.Attribute)
-                   and isinstance(elt.value, ast.Name) and elt.value.id not in bound
-                   for elt in elts):
+        if not all(isinstance(elt, (ast.Name, ast.Subscript)) or
+                   isinstance(elt, ast.Attribute) and isinstance(elt.value, ast.Name)
+                   and elt.value.id not in bound for elt in elts):
             continue
         func = node.value.func
         if isinstance(func, ast.Name):
             node.value._callee = functions.get(stable(func))
         elif isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
+            receiver_id = stable(func.value)
             node.value._callee = methods.get((getattr(func.value, "_binding", None), func.attr))
+            if node.value._callee is None and receiver_id in instances:
+                node.value._callee = named_methods.get((instances[receiver_id], func.attr))
 
 
 def _lower_exit_statements(tree: ast.Module, table: Optional[symbols.SymbolTable]) -> None:

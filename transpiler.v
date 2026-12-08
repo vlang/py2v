@@ -5251,7 +5251,65 @@ fn (mut t VTranspiler) visit_assignment(node Assign, package_initializer bool) s
 						}
 					}
 
-					if is_tuple_swap || is_multi_return {
+					// Mixed declarations, repeated names and indexed targets require sequential
+					// Python stores. Split the V multiple return before storing to any target.
+					mut bound_names := 0
+					mut fresh_names := 0
+					mut seen_names := map[string]bool{}
+					mut duplicate_names := false
+					mut has_attribute := false
+					mut has_index := false
+					for st in elts {
+						if st is Name {
+							if st.id == '_' {
+								continue
+							}
+							if st.id in seen_names {
+								duplicate_names = true
+							}
+							seen_names[st.id] = true
+							if st.id in node.redefined_targets || was_bound[st.id]
+								|| (t.global_vars[st.id] or { false }) {
+								bound_names++
+							} else {
+								fresh_names++
+							}
+						} else if st is Attribute {
+							has_attribute = true
+						} else if st is Subscript {
+							has_index = true
+						}
+					}
+					needs_sequential := is_multi_return && (duplicate_names || has_index
+						|| fresh_names > 0 && (bound_names > 0 || has_attribute))
+					if needs_sequential {
+						mut result_names := []string{}
+						for st in elts {
+							result_names << if st is Name && st.id == '_' {
+								'_'
+							} else {
+								t.new_tmp('unpack_result')
+							}
+						}
+						assigns << '${result_names.join(', ')} := ${value_str}'
+						for i, st in elts {
+							if st is Name {
+								if st.id == '_' {
+									continue
+								}
+								old := st.id in node.redefined_targets || was_bound[st.id]
+									|| (t.global_vars[st.id] or { false })
+								if old {
+									assigns << '${t.visit_expr(st)} = ${result_names[i]}'
+								} else {
+									kw := if st.is_mutable { 'mut ' } else { '' }
+									assigns << '${kw}${t.visit_expr(st)} := ${result_names[i]}'
+								}
+							} else {
+								assigns << '${t.visit_expr(st)} = ${result_names[i]}'
+							}
+						}
+					} else if is_tuple_swap || is_multi_return {
 						// Direct tuple swap: x, y = y, x or a, b, c = 1, 2, 3
 						mut subtargets := []string{}
 						mut any_redefined := elts.len > 0 && elts.all(it is Name && (it.id == '_' || was_bound[it.id]))
