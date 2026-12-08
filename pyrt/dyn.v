@@ -138,6 +138,15 @@ pub fn to_int(v Value) int {
 	return int(as_int(v) or { panic(err) })
 }
 
+// to_exact_int gives a runtime value the int type a parameter declares. A bool is an int to
+// Python but prints as True or False, so it raises TypeError instead of becoming 1 or 0.
+pub fn to_exact_int(v Value) int {
+	if v is bool {
+		panic(raise('TypeError', 'expected int, got bool'))
+	}
+	return to_int(v)
+}
+
 // to_float gives a runtime value the float type its context declares, raising TypeError otherwise.
 pub fn to_float(v Value) f64 {
 	return as_float(v) or { panic(err) }
