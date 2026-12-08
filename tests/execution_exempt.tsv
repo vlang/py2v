@@ -19,6 +19,7 @@ delete	does-not-compile	`my_list` is immutable, declare it with `mut` to make it
 demorgan	needs-dependency	Imports py2many.smt, which the suite does not install.
 dict_unpack_typechecking	python-version	Dict comprehension unpacking requires Python 3.15.
 dunder_ops	does-not-compile	unknown type `_Private`.
+dyn_attr_review_format_spec	does-not-compile	unknown function: py2v_unsupported_dynamic_format_spec
 dyn_sink_tuple_dict_value	does-not-compile	cannot use `[]Any` as type `[][2]int` in return argument (lists of int tuples are left to master's emission: V fixed-size arrays compare, sort and print unlike Python tuples)
 dyn_sink_tuple_equality	does-not-compile	cannot use `[]Any` as type `[][2]int` in return argument (lists of int tuples are left to master's emission: V fixed-size arrays compare, sort and print unlike Python tuples)
 dyn_sink_tuple_list_copy	does-not-compile	cannot use `[]Any` as type `[][2]int` in return argument (lists of int tuples are left to master's emission: V fixed-size arrays compare, sort and print unlike Python tuples)

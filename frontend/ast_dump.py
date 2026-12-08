@@ -6059,7 +6059,7 @@ def _runtime_call(name: str, args: List[ast.expr], like: ast.AST) -> ast.expr:
             ast.copy_location(part, like)
     result_types = {"length": "int", "truth": "bool", "truth_option": "bool", "instance_truth": "bool", "truth_length": "bool", "eq": "bool", "has": "bool", "is_none": "bool",
                     "str": "string", "object_identity": "int", "same_object": "bool",
-                    "to_int": "int", "to_exact_int": "int", "to_float": "float",
+                    "to_int": "int", "to_exact_int": "int", "to_float": "float", "to_exact_float": "float",
                     "to_str": "string", "type_name": "string", "to_bool": "bool", "elements": "list[Any]",
                     "unpack": "list[Any]"}
     call._runtime_annotation = result_types.get(name, "")
@@ -7148,7 +7148,7 @@ def _lower_dynamic_values(tree: ast.Module, table: Optional[symbols.SymbolTable]
         if isinstance(node, ast.Subscript) and node.slice.step is None:
             return dynamic(node.value)
         if isinstance(node, ast.BinOp) and isinstance(
-                node.op, (ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Mod)):
+                node.op, (ast.Add, ast.Sub, ast.Mult, ast.Div, ast.FloorDiv, ast.Mod)):
             return dynamic(node.left) or dynamic(node.right)
         return False
 
@@ -7377,7 +7377,7 @@ def _lower_dynamic_values(tree: ast.Module, table: Optional[symbols.SymbolTable]
     # A runtime value put where the code declares `int` or `str` is converted there: Python's
     # value when it is one, the runtime's TypeError when it is not (a bool is not taken as
     # an int, since it prints as True or False). Lists declared `list[int]` or `list[str]`.
-    sinks = {"int": "to_exact_int", "str": "to_str"}
+    sinks = {"int": "to_exact_int", "str": "to_str", "float": "to_exact_float", "bool": "to_bool"}
     list_sinks: Dict[int, str] = {}
     for node in ast.walk(tree):
         if isinstance(node, (ast.arg, ast.AnnAssign)) and node.annotation is not None:
@@ -7643,7 +7643,7 @@ def _lower_dynamic_values(tree: ast.Module, table: Optional[symbols.SymbolTable]
         def visit_BinOp(self, node: ast.BinOp) -> ast.AST:
             was_dynamic = dynamic(node)
             self.generic_visit(node)
-            if isinstance(node.op, (ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Mod)):
+            if isinstance(node.op, (ast.Add, ast.Sub, ast.Mult, ast.Div, ast.FloorDiv, ast.Mod)):
                 if dynamic(node.left) and known(node.right):
                     node.right = boxed(node.right)
                     node._dynamic = True
@@ -7653,7 +7653,8 @@ def _lower_dynamic_values(tree: ast.Module, table: Optional[symbols.SymbolTable]
             if was_dynamic:
                 node._dynamic = True
             arithmetic = {ast.Add: "plus", ast.Sub: "minus", ast.Mult: "times",
-                          ast.Div: "over", ast.Mod: "modulo"}.get(type(node.op))
+                          ast.Div: "over", ast.FloorDiv: "floor_div",
+                          ast.Mod: "modulo"}.get(type(node.op))
             if (arithmetic and getattr(node, "_dynamic", False)
                     and (valued(node.left) or runtime_result(node.right))
                     and all(dynamic(side) for side in (node.left, node.right))):

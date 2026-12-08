@@ -256,6 +256,27 @@ fn visit_print(mut t VTranspiler, node Call, args []string) (string, bool) {
 			parts << text
 			continue
 		}
+		// A new display holding runtime values needs Python's nested repr.
+		if arg is List {
+			elements := (arg as List).elts
+			if elements.any(t.dynamic_text_value(it)) {
+				t.add_using('pyrt')
+				parts << 'pyrt.str(pyrt.box(${arg_str}))'
+				continue
+			}
+		}
+		if arg is Tuple {
+			elements := (arg as Tuple).elts
+			if elements.any(t.dynamic_text_value(it)) {
+				t.add_using('pyrt')
+				mut items := []string{}
+				for element in elements {
+					items << 'pyrt.box(${t.visit_expr(element)})'
+				}
+				parts << 'pyrt.str(pyrt.tuple_of(${items.join(', ')}))'
+				continue
+			}
+		}
 		// Names holding boxed tuple lists need Python repr just like direct comprehensions.
 		if arg is Name && t.var_types[(arg as Name).id] == '[]pyrt.Value' {
 			t.add_using('pyrt')

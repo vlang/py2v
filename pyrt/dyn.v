@@ -46,6 +46,10 @@ pub fn over(a Value, b Value) Value {
 }
 
 // modulo is `a % b`.
+pub fn floor_div(a Value, b Value) Value {
+	return floordiv(a, b) or { panic(err) }
+}
+
 pub fn modulo(a Value, b Value) Value {
 	return mod(a, b) or { panic(err) }
 }
@@ -150,6 +154,14 @@ pub fn to_exact_int(v Value) int {
 // to_float gives a runtime value the float type its context declares, raising TypeError otherwise.
 pub fn to_float(v Value) f64 {
 	return as_float(v) or { panic(err) }
+}
+
+// A declared float result must not silently convert a runtime integer or boolean.
+pub fn to_exact_float(v Value) f64 {
+	if v is f64 {
+		return v
+	}
+	panic(raise('TypeError', 'expected float, got ${type_name(v)}'))
 }
 
 // to_str gives a runtime value the string type its context declares, raising TypeError otherwise.
