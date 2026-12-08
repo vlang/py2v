@@ -2687,6 +2687,9 @@ def _node_to_dict(node: ast.AST, mutable_vars: Set[str],
             result["api"] = node._api
         if getattr(node, "_propagate", False):
             result["propagate"] = True
+        callee = getattr(node, "_callee", None)
+        if callee is not None and callee.returns is not None:
+            result["callee_returns"] = _node_to_dict(callee.returns, mutable_vars, {}, ctx)
         if getattr(node, "_guard", 0):
             result["guard"] = node._guard
         # Attach v_annotation for calls when the callee is a top-level function
@@ -6179,6 +6182,51 @@ def _lower_local_tuple_returns(tree: ast.Module, table: Optional[symbols.SymbolT
             fn.returns = ast.copy_location(ast.Name(id=name, ctx=ast.Load()), annotation)
             for call in calls:
                 call._runtime_annotation = name
+
+
+def _mark_declared_callees(tree: ast.Module, table: Optional[symbols.SymbolTable]) -> None:
+    """Tie an unpacked call to the one definition in this file that it names."""
+    if table is None:
+        return
+    def stable(node: ast.AST) -> Optional[int]:
+        binding = getattr(node, "_binding", None)
+        if binding is None or table.bindings[binding].rebound:
+            return None
+        return binding if len(table.bindings[binding].sites) == 1 else None
+
+    nodes = list(ast.walk(tree))
+    functions = {stable(fn): fn for fn in nodes if isinstance(fn, ast.FunctionDef)
+                 and not fn.decorator_list and not _is_generator(fn)}
+    functions.pop(None, None)
+    classes = [node for node in nodes if isinstance(node, ast.ClassDef)]
+    names = [item.name for cls in classes for item in cls.body
+             if isinstance(item, ast.FunctionDef)]
+    methods: dict[tuple[int, str], ast.FunctionDef] = {}
+    for cls in classes:
+        own = {item.name: item for item in cls.body if isinstance(item, ast.FunctionDef)
+               and names.count(item.name) == 1 and not item.decorator_list
+               and not _is_generator(item)}
+        for item in cls.body:
+            if isinstance(item, ast.FunctionDef) and item.args.args and not item.decorator_list:
+                receiver = stable(item.args.args[0])
+                if receiver is not None:
+                    methods.update({(receiver, name): fn for name, fn in own.items()})
+    for node in nodes:
+        if not (isinstance(node, ast.Assign) and len(node.targets) == 1
+                and isinstance(node.targets[0], ast.Tuple) and isinstance(node.value, ast.Call)):
+            continue
+        elts = node.targets[0].elts
+        bound = {elt.id for elt in elts if isinstance(elt, ast.Name)}
+        # V's multiple assignment must not move a base that an earlier target rebinds.
+        if not all(isinstance(elt, ast.Name) or isinstance(elt, ast.Attribute)
+                   and isinstance(elt.value, ast.Name) and elt.value.id not in bound
+                   for elt in elts):
+            continue
+        func = node.value.func
+        if isinstance(func, ast.Name):
+            node.value._callee = functions.get(stable(func))
+        elif isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
+            node.value._callee = methods.get((getattr(func.value, "_binding", None), func.attr))
 
 
 def _lower_exit_statements(tree: ast.Module, table: Optional[symbols.SymbolTable]) -> None:
@@ -11096,6 +11144,7 @@ def process_file(file_path: str, project: Optional[ProjectFacts] = None) -> str:
                 child._used_as_value = not isinstance(parent, ast.Expr)
 
     _mark_project_class_references(tree, table, project)
+    _mark_declared_callees(tree, table)
     if table is not None:
         _mark_literal_list_semantics(tree)
         counts = {}

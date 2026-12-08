@@ -5240,8 +5240,16 @@ fn (mut t VTranspiler) visit_assignment(node Assign, package_initializer bool) s
 					// Check if value is a tuple/list literal with same length - can unpack directly
 					is_tuple_swap := node.value is Tuple
 						&& (node.value as Tuple).elts.len == elts.len
-					is_multi_return := node.value is Call
+					mut is_multi_return := node.value is Call
 						&& get_expr_annotation(node.value).starts_with('(')
+					// The callee's own signature says whether V returns multiple values.
+					if node.value is Call {
+						if declared := node.value.callee_returns {
+							ret := v_return_type(t.typename_from_annotation(*declared))
+							is_multi_return = is_multi_return
+								|| (ret.starts_with('(') && ret.count(',') == elts.len - 1)
+						}
+					}
 
 					if is_tuple_swap || is_multi_return {
 						// Direct tuple swap: x, y = y, x or a, b, c = 1, 2, 3
