@@ -12866,6 +12866,14 @@ fn lower_first_ascii(name string) string {
 
 // visit_attribute emits V code for attribute access (Attribute).
 pub fn (mut t VTranspiler) visit_attribute(node Attribute) string {
+    if node.api == '__py2v__.keyerror_args_text' {
+        t.add_using('pyrt')
+        return 'pyrt.repr(pyrt.Value(pyrt.new_tuple(${t.visit_expr(node.value)}.args)))'
+    }
+    if node.api == '__py2v__.unsupported_keyerror_args' {
+        return t.unsupported_site('keyerror_args',
+            'caught KeyError.args requires Python tuple semantics', '')
+    }
 	if t.native_exceptions.len > 0 && node.attr == '__cause__' {
 		value := t.visit_expr(*node.value)
 		return '${t.runtime_helper('native_cause_text')}(${value})'

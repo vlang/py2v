@@ -7995,6 +7995,16 @@ def _plan_error_propagation(tree: ast.Module, table: Optional[symbols.SymbolTabl
     # defaultdict and Counter answer any key: where one is named, trust only once-bound displays
     lenient = any(getattr(n, key, "") in ("defaultdict", "Counter", "DefaultDict")
                   for n in nodes for key in ("id", "attr", "name"))
+    # Injecting the pyrt runtime import would collide with a Python binding of that name.
+    # Fall back to master's map emission rather than changing otherwise correct code.
+    runtime_name_shadowed = any(
+        (isinstance(n, ast.Name) and n.id == "pyrt")
+        or (isinstance(n, ast.arg) and n.arg == "pyrt")
+        or (isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+            and n.name == "pyrt")
+        or (isinstance(n, ast.alias) and (n.asname or n.name.split(".")[0]) == "pyrt")
+        for n in nodes
+    )
     displays = {t._binding for n in nodes if isinstance(n, ast.Assign) for t in n.targets
                 if isinstance(n.value, ast.Dict) and hasattr(t, "_binding")}
     updated = {n.target for n in nodes if isinstance(n, ast.AugAssign)}
@@ -8011,6 +8021,7 @@ def _plan_error_propagation(tree: ast.Module, table: Optional[symbols.SymbolTabl
         if (not isinstance(node, ast.Subscript) or isinstance(node.slice, (ast.Slice, ast.Tuple))
                 or (isinstance(node.ctx, ast.Store) and node not in updated)
                 or facts is None or _truth_kind(node.value, facts) != "dict"
+                or runtime_name_shadowed
                 or lenient and (getattr(node.value, "_binding", None) not in displays
                                 or len(table.bindings[node.value._binding].sites) != 1)):
             continue
@@ -8411,6 +8422,32 @@ def _plan_error_propagation(tree: ast.Module, table: Optional[symbols.SymbolTabl
     catching = [n for n in ast.walk(tree) if isinstance(n, ast.Try) and any(
         not names or {"KeyError", "LookupError", "Exception", "BaseException"} & {*names}
         for names in map(handler_classes, n.handlers))]
+    # A caught KeyError carries Python tuple-valued args. Native PyError.args is
+    # an array of Value, so its default V string form is not Python's tuple form.
+    # Direct textual uses can be exact; other uses must not silently print Value(...).
+    if any(hasattr(n, "_key_read") for n in nodes):
+        for guarded_try in catching:
+            for handler in guarded_try.handlers:
+                classes = handler_classes(handler)
+                if not handler.name or (classes and not (
+                    {"KeyError", "LookupError", "Exception", "BaseException"} & set(classes)
+                )):
+                    continue
+                attributes = {
+                    n for statement in handler.body for n in ast.walk(statement)
+                    if isinstance(n, ast.Attribute) and n.attr == "args"
+                    and isinstance(n.value, ast.Name) and n.value.id == handler.name
+                }
+                for attr in attributes:
+                    attr._api = "__py2v__.unsupported_keyerror_args"
+                for statement in handler.body:
+                    for call in ast.walk(statement):
+                        if (isinstance(call, ast.Call) and isinstance(call.func, ast.Name)
+                                and call.func.id in ("print", "str")):
+                            for arg in call.args:
+                                if arg in attributes:
+                                    arg._api = "__py2v__.keyerror_args_text"
+
     pending = [stmt for node in catching for stmt in node.body]
     while pending:
         for node in ast.walk(pending.pop()):
