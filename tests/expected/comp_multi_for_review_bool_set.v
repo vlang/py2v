@@ -1,5 +1,7 @@
 module main
 
+import pyrt
+
 fn flags(xs []int, ys []int) []bool {
 	mut py2v_comp1 := []bool{}
 	for x in xs {
@@ -21,5 +23,5 @@ fn py2v_distinct1[T](a []T) []T {
 }
 
 fn main() {
-	println('[' + flags([1, 3], [2]).map(if it { 'True' } else { 'False' }).join(', ') + ']')
+	println(pyrt.str(pyrt.box(flags([1, 3], [2]))))
 }

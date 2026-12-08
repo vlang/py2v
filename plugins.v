@@ -239,10 +239,6 @@ fn visit_print(mut t VTranspiler, node Call, args []string) (string, bool) {
 
 		// Use infer_expr_type for more complex expressions
 		inferred := t.infer_expr_type(arg)
-		if inferred == '[]bool' && arg is Call {
-			parts << "'[' + " + as_receiver(arg_str) + ".map(if it { 'True' } else { 'False' }).join(', ') + ']'"
-			continue
-		}
 		if arg_str.ends_with('.sorted()') && is_sorted_set_call(arg) {
 			parts << "'\${" + arg_str + "}'"
 			continue

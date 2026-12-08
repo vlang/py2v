@@ -19,6 +19,7 @@ builtin_frozenset_mutable_member.v	6
 builtin_name_escape.v	4
 closure_uses_class.v	2
 comment_unsupported.v	7
+comp_multi_for_review_bool_set.v	1
 comprehension_identifier_replace.v	1
 comprehension_items.v	1
 constructor_closure_captures.v	2
