@@ -7,7 +7,7 @@ fn flags(xs []int, ys []int) []bool {
 			py2v_comp1 << x > y
 		}
 	}
-	return py2v_distinct1(py2v_comp1).map(if it { 1 } else { 0 }).sorted().map(it == 1)
+	return py2v_unsupported_sorted_bool_set('a sorted set of bools prints in V spelling')
 }
 
 fn py2v_distinct1[T](a []T) []T {

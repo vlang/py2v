@@ -2445,7 +2445,8 @@ fn dispatch_builtin_impl(mut t VTranspiler, fname string, node Call, args []stri
 				if arg_type == '[]bool' && first is Call && first.func is Name
 					&& first.func.id == 'set' && 'set' !in t.module_functions
 					&& !t.is_bound_in_scope('set') {
-					return DispatchResult{'${as_receiver(args[0])}.map(if it { 1 } else { 0 }).sorted().map(it == 1)', true, ''}
+					// V prints a []bool as [false, true] wherever it reaches text: refuse the form.
+					return DispatchResult{t.unsupported_site('sorted_bool_set', 'a sorted set of bools prints in V spelling', ''), true, ''}
 				}
 				if arg_type in ['[]int', '[]i64', '[]f64', '[]string'] {
 					return DispatchResult{'${as_receiver(args[0])}.sorted()', true, ''}
