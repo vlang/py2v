@@ -10293,6 +10293,15 @@ def _loop_comprehensions(tree: ast.Module, facts: Optional[infer.TypeFacts]) -> 
     if facts is None:
         return
     counter = [0]
+    # a set comprehension is lowered through the builtin `set`, so no binding may hide it
+    set_hidden = any(
+        isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and n.name == "set"
+        or isinstance(n, ast.arg) and n.arg == "set"
+        or isinstance(n, ast.Name) and n.id == "set" and not isinstance(n.ctx, ast.Load)
+        or isinstance(n, (ast.Import, ast.ImportFrom)) and any(
+            (a.asname or a.name).split(".")[0] == "set" or a.name == "*" for a in n.names)
+        or isinstance(n, ast.ExceptHandler) and n.name == "set"
+        for n in ast.walk(tree))
 
     def spelled(node: ast.AST) -> Optional[str]:
         type_id = getattr(node, "_assumed", None)
@@ -10301,9 +10310,11 @@ def _loop_comprehensions(tree: ast.Module, facts: Optional[infer.TypeFacts]) -> 
         return _annotation_for_type(facts.types, type_id) if type_id is not None else None
 
     def wanted(node: ast.AST, allow_walrus: bool = False) -> bool:
-        if not isinstance(node, (ast.ListComp, ast.GeneratorExp, ast.DictComp)):
+        if not isinstance(node, (ast.ListComp, ast.GeneratorExp, ast.DictComp, ast.SetComp)):
             return False
         if any(g.is_async for g in node.generators):
+            return False
+        if isinstance(node, ast.SetComp) and set_hidden:
             return False
         unpacks = any(isinstance(g.target, (ast.Tuple, ast.List)) for g in node.generators)
         if not unpacks and len(node.generators) == 1 and not allow_walrus:
@@ -10533,6 +10544,14 @@ def _loop_comprehensions(tree: ast.Module, facts: Optional[infer.TypeFacts]) -> 
                         setattr(name, mark, getattr(node, mark))
                 if isinstance(node, (ast.ListComp, ast.GeneratorExp)) and spelled(node.elt) == "float":
                     name._runtime_annotation = "py2v_float_comprehension"
+                if isinstance(node, ast.SetComp):
+                    # the loop collected a list; a set comprehension is its distinct items
+                    call = ast.copy_location(ast.Call(func=ast.Name(id="set", ctx=ast.Load()),
+                                                      args=[name], keywords=[]), node)
+                    for mark in ("_type", "_assumed"):
+                        if hasattr(node, mark):
+                            setattr(call, mark, getattr(node, mark))
+                    return call
                 return name
             return self.generic_visit(node)
 
@@ -10563,6 +10582,7 @@ def _loop_comprehensions(tree: ast.Module, facts: Optional[infer.TypeFacts]) -> 
                 continue
             if (isinstance(stmt, ast.Assign) and len(stmt.targets) == 1
                     and isinstance(stmt.targets[0], ast.Name) and found == [stmt.value]
+                    and not isinstance(stmt.value, ast.SetComp)
                     and taken.get(stmt.targets[0].id) == 1
                     and not any(isinstance(n, ast.Name) and n.id == stmt.targets[0].id
                                 for n in ast.walk(stmt.value))):

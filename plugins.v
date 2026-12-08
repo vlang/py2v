@@ -2380,6 +2380,12 @@ fn dispatch_builtin_impl(mut t VTranspiler, fname string, node Call, args []stri
 					arg_type = get_v_annotation(node.args[0])
 				}
 				first := node.args[0]
+				if arg_type == '' && first is Call && first.func is Name && first.func.id == 'set'
+					&& 'set' !in t.module_functions && !t.is_bound_in_scope('set')
+					&& first.args.len == 1 && first.keywords.len == 0 {
+					// the distinct items of a native array keep its element type
+					arg_type = t.infer_expr_type(first.args[0])
+				}
 				if arg_type == '' && first is GeneratorExp {
 					// a generator of strings is emitted as an array of strings
 					if get_v_annotation(first.elt) == 'string' {
