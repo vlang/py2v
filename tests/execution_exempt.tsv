@@ -64,7 +64,6 @@ mcp_types_runtime	needs-dependency	Imports mcp.types, which the suite does not i
 none_handling	does-not-compile	cannot use `?void` as type `int` in return argument
 pathlib_path	needs-input	Requires a data.txt fixture in the working directory and deletes it.
 pathlib_runtime	differs	line 10: CPython [True], V [False]	windows
-print_starred_args	does-not-compile	operator `+` cannot concatenate `[]int` and `string`
 prompt	needs-input	Reads stdin until the user enters <quit>.
 property_decorator	does-not-compile	`t` is immutable, declare it with `mut` to make it mutable
 pydantic_field_defaults	needs-dependency	Imports pydantic, which the suite does not install.

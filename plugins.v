@@ -112,6 +112,10 @@ fn visit_print(mut t VTranspiler, node Call, args []string) (string, bool) {
 	mut parts := []string{}
 	mut trailing_comments := []string{}
 	for i, arg in node.args {
+		if arg is Starred {
+			parts << args[i]
+			continue
+		}
 		// Special-case: some callers use string_literal.format(...)
 		// We prefer to emit the base string and place a trailing comment
 		// after the println when .format() is not supported, e.g.,
@@ -243,6 +247,11 @@ fn visit_print(mut t VTranspiler, node Call, args []string) (string, bool) {
 			parts << bool_to_python_str(arg_str)
 			continue
 		}
+		if inferred in ['[]bool', 'map[string]bool'] {
+			t.add_using('pyrt')
+			parts << 'pyrt.str(pyrt.box(${arg_str}))'
+			continue
+		}
 		if text := t.native_scalar_text(arg, arg_str) {
 			parts << text
 			continue
@@ -275,7 +284,10 @@ fn visit_print(mut t VTranspiler, node Call, args []string) (string, bool) {
 
 	// Build final println with any trailing comments collected from .format fallbacks
 	mut println_code := ''
-	if parts.len == 1 {
+	if node.args.any(it is Starred) && print_keywords_are_text(node) {
+		println_code = print_with_end(t.starred_print_text(node, parts, sep), true, newline,
+			end)
+	} else if parts.len == 1 {
 		is_text := node.args[0] is Constant && (node.args[0] as Constant).value is string
 		println_code = print_with_end(parts[0], is_text, newline, end)
 	} else if joined := interpolated_print(node, parts, sep_text, sep_pastes) {
@@ -285,7 +297,7 @@ fn visit_print(mut t VTranspiler, node Call, args []string) (string, bool) {
 		// Leave unsupported starred expansion unconverted.
 		for i, part in parts {
 			if node.args[i] !is Starred {
-				parts[i] = '(${part}).str()'
+				parts[i] = text_call(part)
 			}
 		}
 		glue := if sep == "''" { ' + ' } else { ' + ${sep} + ' }
@@ -295,6 +307,41 @@ fn visit_print(mut t VTranspiler, node Call, args []string) (string, bool) {
 		println_code = '${println_code} ${trailing_comments.join(' ')}'
 	}
 	return println_code, true
+}
+
+// print_keywords_are_text says every keyword of a `print` is a string-constant `sep` or `end`.
+fn print_keywords_are_text(node Call) bool {
+	for kw in node.keywords {
+		if (kw.arg or { '' }) !in ['sep', 'end'] || kw.value !is Constant
+			|| (kw.value as Constant).value !is string {
+			return false
+		}
+	}
+	return true
+}
+
+// starred_print_text joins with `sep` one item per other argument and per element of each
+// unpacked list, its text from `items_text` for the list type V instantiates.
+fn (mut t VTranspiler) starred_print_text(node Call, parts []string, sep string) string {
+	t.add_using('strconv')
+	t.runtime_helper('float_text')
+	items := t.runtime_helper('items_text')
+	mut lists := []string{cap: parts.len}
+	for i, part in parts {
+		operand := part.trim_string_left('...')
+		lists << if node.args[i] !is Starred {
+			'[${text_call(part)}]'
+		} else if operand == '[]' {
+			'[]string{}'
+		} else {
+			'${items}(${operand})'
+		}
+	}
+	if lists.len == 1 {
+		return '${lists[0]}.join(${sep})'
+	}
+	t.add_using('arrays')
+	return 'arrays.flatten([${lists.join(', ')}]).join(${sep})'
 }
 
 // interpolated_print joins the parts of a `print` into one V string literal, the text of
@@ -342,8 +389,14 @@ fn print_with_end(code string, is_text bool, newline bool, end string) string {
 	if end == "''" {
 		return 'print(${code})'
 	}
-	text := if is_text { code } else { '(${code}).str()' }
+	text := if is_text { code } else { text_call(code) }
 	return 'print(${text} + ${end})'
+}
+
+// text_call is `(code).str()`, bare for an `arrays` call: `(arrays.f(x)).str()` gives raw bytes.
+fn text_call(code string) string {
+	bare := code.starts_with('arrays.') && as_receiver(code) == code
+	return if bare { '${code}.str()' } else { '(${code}).str()' }
 }
 
 // Handle bool() call
@@ -427,7 +480,7 @@ fn visit_str(mut t VTranspiler, node Call, args []string) (string, bool) {
 	if arg.len > 0 && is_simple_identifier(arg) {
 		return '${arg}.str()', true
 	}
-	return '(${arg}).str()', true
+	return text_call(arg), true
 }
 
 // native_scalar_text converts V values whose default text differs from Python's.
@@ -1732,14 +1785,33 @@ fn build_typed_lambda_closure(mut t VTranspiler, lam Lambda, iter Expr) string {
 	return 'fn (${params.join(', ')}) ${ret_type} {\n\treturn ${stripped}\n}'
 }
 
-// Handle all() call
-fn visit_all(args []string) (string, bool) {
-	return '${as_receiver(args[0])}.all(it)', true
+// Handle all() and any(). V accepts `.all(it)` for bools only; other elements go through
+// `truth`, Python's truth value for the element type V instantiates (a bool as itself).
+fn visit_all_any(mut t VTranspiler, node Call, args []string, method string) (string, bool) {
+	if node.args.len == 1 && node.args[0] is List && (node.args[0] as List).elts.len == 0 {
+		return if method == 'all' { 'true' } else { 'false' }, true
+	}
+	if node.args.len == 1 && (bool_elements(node.args[0])
+		|| t.infer_expr_type(node.args[0]) == '[]bool') {
+		return '${as_receiver(args[0])}.${method}(it)', true
+	}
+	return '${as_receiver(args[0])}.${method}(${t.runtime_helper('truth')}(it))', true
 }
 
-// Handle any() call (builtin, not the type)
-fn visit_any_builtin(args []string) (string, bool) {
-	return '${as_receiver(args[0])}.any(it)', true
+// bool_elements says the elements of an all()/any() argument are tests by their syntax:
+// a comprehension of a test, or a display of tests.
+fn bool_elements(expr Expr) bool {
+	return match expr {
+		GeneratorExp { is_bool_test(*expr.elt) }
+		ListComp { is_bool_test(*expr.elt) }
+		List { expr.elts.len > 0 && expr.elts.all(is_bool_test(it)) }
+		else { false }
+	}
+}
+
+fn is_bool_test(expr Expr) bool {
+	return is_bool_expr(expr) || (expr is Call && expr.func is Name
+		&& (expr.func as Name).id == 'isinstance')
 }
 
 // Handle enumerate() call — in expression context emit indexed array of tuples.
@@ -2076,6 +2148,11 @@ struct DispatchResult {
 
 // dispatch_builtin dispatches builtins to their special-case handlers.
 pub fn dispatch_builtin(mut t VTranspiler, fname string, node Call, args []string) (string, bool) {
+	// A program's own chr, all or any is called as it is written.
+	if node.func is Name && fname in ['chr', 'all', 'any']
+		&& (fname in t.module_functions || t.is_bound_in_scope(fname)) {
+		return '', false
+	}
 	result := dispatch_builtin_impl(mut t, fname, node, args)
 	if result.handled && result.using != '' {
 		t.add_using(result.using)
@@ -2327,11 +2404,11 @@ fn dispatch_builtin_impl(mut t VTranspiler, fname string, node Call, args []stri
 			return DispatchResult{code, handled, ''}
 		}
 		'all' {
-			code, handled := visit_all(args)
+			code, handled := visit_all_any(mut t, node, args, 'all')
 			return DispatchResult{code, handled, ''}
 		}
 		'any' {
-			code, handled := visit_any_builtin(args)
+			code, handled := visit_all_any(mut t, node, args, 'any')
 			return DispatchResult{code, handled, ''}
 		}
 		'enumerate' {
@@ -2430,6 +2507,9 @@ fn dispatch_builtin_impl(mut t VTranspiler, fname string, node Call, args []stri
 		}
 		'chr' {
 			code, handled := visit_chr(args)
+			if handled && t.chr_text_sites[t.chr_site(node.loc)] {
+				return DispatchResult{'${code}.str()', true, ''}
+			}
 			return DispatchResult{code, handled, ''}
 		}
 		'bin' {

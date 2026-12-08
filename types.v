@@ -469,7 +469,8 @@ const v_reserved_idents = ['v', 'sql', 'char', 'map']!
 // `print` is deliberately absent. V reserves it as well, but py2v maps Python's
 // `print()` to `println()`, and builtin dispatch matches on the unescaped name,
 // so escaping it here would stop every `print` statement being recognised.
-const v_reserved_fn_names = ['spawn', 'exit', 'malloc', 'free']!
+// `any` is a V type name; only a user `any` reaches the escape (dispatch_builtin).
+const v_reserved_fn_names = ['spawn', 'exit', 'malloc', 'free', 'any']!
 
 // escape_fn_name renames a function to a spelling V will accept. A qualified
 // name keeps its prefix, so `doebuild.spawn` becomes `doebuild.spawn_` and
