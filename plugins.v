@@ -382,6 +382,10 @@ fn visit_int(mut t VTranspiler, node Call, args []string) (string, bool) {
 	if typ == 'string' {
 		return t.parse_native_integer(node, args[0], '10'), true
 	}
+	if typ == 'Py2vNumber' {
+		t.runtime_helper('numeric_as_int')
+		return '${as_receiver(args[0])}.as_int()', true
+	}
 	return 'int(${args[0]})', true
 }
 
@@ -485,6 +489,71 @@ fn visit_max(args []string) (string, bool, string) {
 		return "arrays.max(${args[0]}) or { panic('!') }", true, 'arrays'
 	}
 	return "arrays.max([${args.join(', ')}]) or { panic('!') }", true, 'arrays'
+}
+
+// extreme_kind: int, float, number (Py2vNumber), wide (other integers) or '' (unknown).
+fn (mut t VTranspiler) extreme_kind(expr Expr) string {
+	if integral_float_rebound(expr) { return 'float' }
+	typ := t.infer_expr_type(expr)
+	return match true {
+		expr is Constant && expr.value is bool { '' }
+		typ == 'int' { 'int' }
+		typ in ['f64', 'float'] { 'float' }
+		typ == 'Py2vNumber' { 'number' }
+		is_v_int_type(typ) { 'wide' }
+		else { '' }
+	}
+}
+
+// An integral float literal in a list of ints arrives as an int with an empty annotation.
+fn integral_float_rebound(expr Expr) bool {
+	return expr is Constant && expr.value is int && (expr.v_annotation or { 'none' }) == ''
+}
+
+// extreme_operands: the positional arguments, or the elements of one list or tuple literal.
+fn extreme_operands(node Call) []Expr {
+	if node.args.len != 1 { return node.args }
+	arg := node.args[0]
+	if arg is List { return arg.elts }
+	return if arg is Tuple { arg.elts } else { []Expr{} }
+}
+
+// extreme_choice: 'number' for mixed int and float operands, 'refuse' for float and i64/u64/...
+fn (mut t VTranspiler) extreme_choice(node Call) string {
+	if t.extreme_native || node.func !is Name || node.keywords.len > 0 { return '' }
+	name := (node.func as Name).id
+	operands := extreme_operands(node)
+	if name !in ['max', 'min'] || name in t.module_functions || t.is_bound_in_scope(name)
+		|| operands.len < 2 || operands.any(it is Starred) {
+		return ''
+	}
+	kinds := operands.map(t.extreme_kind(it))
+	return if '' in kinds || kinds.all(it in ['int', 'wide']) || kinds.all(it == 'float') {
+		''
+	} else if 'wide' in kinds {
+		'refuse'
+	} else {
+		'number'
+	}
+}
+
+// extreme_code returns the winning operand itself, the first on a tie, as a Py2vNumber.
+fn (mut t VTranspiler) extreme_code(node Call, fname string, args []string) ?string {
+	choice := t.extreme_choice(node)
+	if choice == 'refuse' {
+		return t.unsupported_site('${fname}_mixed_numeric',
+			'mixed numeric extrema preserve the winning Python type', '')
+	}
+	if choice != 'number' { return none }
+	mut values := []string{}
+	for i, operand in extreme_operands(node) {
+		mut code := if node.args.len == 1 { t.visit_expr(operand) } else { args[i] }
+		code = if integral_float_rebound(operand) { 'f64(${code})' } else { code }
+		values << if t.extreme_kind(operand) == 'number' { code } else { 'Py2vNumber(${code})' }
+	}
+	t.numeric_compare_helper()
+	want := if fname == 'max' { '1' } else { '-1' }
+	return '${t.runtime_helper('numeric_extreme')}([${values.join(', ')}], ${want})'
 }
 
 // Handle abs() call
@@ -2015,6 +2084,11 @@ pub fn dispatch_builtin(mut t VTranspiler, fname string, node Call, args []strin
 }
 
 fn dispatch_builtin_impl(mut t VTranspiler, fname string, node Call, args []string) DispatchResult {
+	if fname in ['max', 'min'] {
+		if code := t.extreme_code(node, fname, args) {
+			return DispatchResult{code, true, ''}
+		}
+	}
 	match fname {
 		'range' {
 			if t.has_wide_args(node.args) {
@@ -2036,6 +2110,10 @@ fn dispatch_builtin_impl(mut t VTranspiler, fname string, node Call, args []stri
 			return DispatchResult{code, handled, ''}
 		}
 		'float' {
+			if node.args.len == 1 && t.infer_expr_type(node.args[0]) == 'Py2vNumber' {
+				t.runtime_helper('numeric_as_float')
+				return DispatchResult{'${as_receiver(args[0])}.as_float()', true, ''}
+			}
 			code, handled := visit_float(node, args)
 			return DispatchResult{code, handled, ''}
 		}
@@ -2141,6 +2219,10 @@ fn dispatch_builtin_impl(mut t VTranspiler, fname string, node Call, args []stri
 				if typ in ['f32', 'f64', 'float'] {
 					code := 'int(math.round_to_even(${as_f64_argument(typ, args[0])}))'
 					return DispatchResult{code, true, 'math'}
+				}
+				if typ == 'Py2vNumber' {
+					t.runtime_helper('numeric_as_float')
+					return DispatchResult{'int(math.round_to_even(${as_receiver(args[0])}.as_float()))', true, 'math'}
 				}
 			}
 			code, handled, using := visit_round(args)
