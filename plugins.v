@@ -239,6 +239,14 @@ fn visit_print(mut t VTranspiler, node Call, args []string) (string, bool) {
 
 		// Use infer_expr_type for more complex expressions
 		inferred := t.infer_expr_type(arg)
+		if inferred == '[]bool' && arg is Call {
+			parts << "'[' + " + as_receiver(arg_str) + ".map(if it { 'True' } else { 'False' }).join(', ') + ']'"
+			continue
+		}
+		if arg_str.ends_with('.sorted()') && is_sorted_set_call(arg) {
+			parts << "'\${" + arg_str + "}'"
+			continue
+		}
 		if inferred == 'string' {
 			parts << arg_str
 			continue
@@ -289,6 +297,13 @@ fn visit_print(mut t VTranspiler, node Call, args []string) (string, bool) {
 			&& arg_str.contains('pyrt.new_tuple(') {
 			t.add_using('pyrt')
 			parts << 'pyrt.str(pyrt.box(${arg_str}))'
+			continue
+		}
+		// Avoid boxing native set results into a dynamic dictionary printer.
+		// The native dictionary already retains the concrete array element type.
+		if arg is Dict && arg_str.contains('py2v_distinct') && 'set' !in t.module_functions
+			&& !t.is_bound_in_scope('set') && arg.values.any(is_sorted_set_call(it)) {
+			parts << arg_str
 			continue
 		}
 		// Native maps with runtime values need Python's recursive representation.
@@ -498,6 +513,9 @@ fn visit_str(mut t VTranspiler, node Call, args []string) (string, bool) {
 	if arg.len > 1 && arg[0] in [`'`, `"`] && arg[arg.len - 1] == arg[0] {
 		return arg, true
 	}
+	if arg.ends_with('.sorted()') && is_sorted_set_call(node.args[0]) {
+		return "'\${" + arg + "}'", true
+	}
 	if arg.len > 0 && is_simple_identifier(arg) {
 		return '${arg}.str()', true
 	}
@@ -541,6 +559,15 @@ fn (mut t VTranspiler) is_any_field(expr Expr) bool {
 		if field := t.class_field_types[owner][expr.attr] {
 			return field[1] == 'Any'
 		}
+	}
+	return false
+}
+
+// is_sorted_set_call reports the call shape `sorted(set(x))`.
+fn is_sorted_set_call(e Expr) bool {
+	if e is Call && e.func is Name && e.func.id == 'sorted' && e.args.len == 1 {
+		inner := e.args[0]
+		return inner is Call && inner.func is Name && inner.func.id == 'set'
 	}
 	return false
 }
@@ -2371,6 +2398,9 @@ fn dispatch_builtin_impl(mut t VTranspiler, fname string, node Call, args []stri
 			return DispatchResult{code, handled, using}
 		}
 		'sorted' {
+			if 'sorted' in t.module_functions || t.is_bound_in_scope('sorted') {
+				return DispatchResult{'${t.visit_expr(node.func)}(${args.join(', ')})', true, ''}
+			}
 			// A list of known scalar element type, or a str, sorts with V's own
 			// `.sorted()`, which keeps the element type; the fallback below is `[]Any`.
 			if node.args.len == 1 && node.keywords.len == 0 {
@@ -2380,6 +2410,26 @@ fn dispatch_builtin_impl(mut t VTranspiler, fname string, node Call, args []stri
 					arg_type = get_v_annotation(node.args[0])
 				}
 				first := node.args[0]
+				if first is Call && first.func is Name && first.func.id == 'set'
+					&& 'set' !in t.module_functions && !t.is_bound_in_scope('set')
+					&& first.args.len == 1 && first.keywords.len == 0 && first.args[0] is List {
+					mut has_int_literal := false
+					mut has_float_literal := false
+					for elt in (first.args[0] as List).elts {
+						if elt is Constant {
+							if elt.value is int || elt.value is i64 || elt.value is u64 {
+								has_int_literal = true
+							}
+							if elt.value is f64 {
+								has_float_literal = true
+							}
+						}
+					}
+					if has_int_literal && has_float_literal {
+						return DispatchResult{t.unsupported_site('sorted_mixed_numeric_set',
+							'mixed integer and float set literals require preservation of Python numeric identity', ''), true, ''}
+					}
+				}
 				if arg_type == '' && first is Call && first.func is Name && first.func.id == 'set'
 					&& 'set' !in t.module_functions && !t.is_bound_in_scope('set')
 					&& first.args.len == 1 && first.keywords.len == 0 {
@@ -2391,6 +2441,11 @@ fn dispatch_builtin_impl(mut t VTranspiler, fname string, node Call, args []stri
 					if get_v_annotation(first.elt) == 'string' {
 						arg_type = '[]string'
 					}
+				}
+				if arg_type == '[]bool' && first is Call && first.func is Name
+					&& first.func.id == 'set' && 'set' !in t.module_functions
+					&& !t.is_bound_in_scope('set') {
+					return DispatchResult{'${as_receiver(args[0])}.map(if it { 1 } else { 0 }).sorted().map(it == 1)', true, ''}
 				}
 				if arg_type in ['[]int', '[]i64', '[]f64', '[]string'] {
 					return DispatchResult{'${as_receiver(args[0])}.sorted()', true, ''}

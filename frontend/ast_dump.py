@@ -10293,6 +10293,10 @@ def _loop_comprehensions(tree: ast.Module, facts: Optional[infer.TypeFacts]) -> 
     if facts is None:
         return
     counter = [0]
+    reserved_names = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
+    reserved_names.update(n.arg for n in ast.walk(tree) if isinstance(n, ast.arg))
+    reserved_names.update(n.name for n in ast.walk(tree)
+                          if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)))
     # a set comprehension is lowered through the builtin `set`, so no binding may hide it
     set_hidden = any(
         isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and n.name == "set"
@@ -10439,6 +10443,17 @@ def _loop_comprehensions(tree: ast.Module, facts: Optional[infer.TypeFacts]) -> 
             parts = [node.value]
         elif isinstance(node, (ast.Tuple, ast.List, ast.Set)):
             parts = list(node.elts)
+        elif isinstance(node, ast.Dict) and any(isinstance(n, ast.SetComp) for n in ast.walk(node)):
+            for key, value in zip(node.keys, node.values):
+                if key is not None:
+                    parts.append(key)
+                parts.append(value)
+        elif isinstance(node, ast.JoinedStr) and any(isinstance(n, ast.SetComp) for n in ast.walk(node)):
+            parts = list(node.values)
+        elif isinstance(node, ast.FormattedValue) and any(isinstance(n, ast.SetComp) for n in ast.walk(node)):
+            parts = [node.value]
+            if node.format_spec is not None:
+                parts.append(node.format_spec)
         elif isinstance(node, ast.BoolOp):
             find(node.values[0], found)
             return False
@@ -10595,8 +10610,14 @@ def _loop_comprehensions(tree: ast.Module, facts: Optional[infer.TypeFacts]) -> 
             before: List[ast.stmt] = []
             for comp in found:
                 counter[0] += 1
-                names[id(comp)] = f"py2v_{'first' if isinstance(comp, ast.Call) else 'comp'}{counter[0]}"
-                before += loop(comp, names[id(comp)])
+                name = f"py2v_{'first' if isinstance(comp, ast.Call) else 'comp'}{counter[0]}"
+                if isinstance(comp, ast.SetComp):
+                    while name in reserved_names:
+                        counter[0] += 1
+                        name = f"py2v_comp{counter[0]}"
+                names[id(comp)] = name
+                reserved_names.add(name)
+                before += loop(comp, name)
             for field, value in ast.iter_fields(stmt):
                 if isinstance(value, ast.expr):
                     setattr(stmt, field, Replace(names).visit(value))
