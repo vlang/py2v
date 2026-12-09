@@ -517,6 +517,8 @@ fn parse_class_def(m map[string]json2.Any) ClassDef {
 		is_protocol:            m['is_protocol'] or { json2.Any(false) }.bool()
 		type_params:            type_params
 		repr_text:              m['repr_text'] or { json2.Any(false) }.bool()
+		text_fields:            (m['text_fields'] or { json2.Any([]json2.Any{}) }).as_array().map(it.str())
+		text_open_floats:       (m['text_open_floats'] or { json2.Any([]json2.Any{}) }).as_array().map(it.str())
 	}
 }
 

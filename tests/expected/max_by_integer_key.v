@@ -8,6 +8,10 @@ pub mut:
 	score int
 }
 
+fn (self Entry) str() string {
+	return 'Entry(name=${pyrt.repr(pyrt.box(self.name))}, score=${self.score})'
+}
+
 pub enum Rank {
 	low  = 1
 	high = 4

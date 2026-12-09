@@ -572,6 +572,11 @@ pub mut:
 	// Python's text of an instance is what its `__repr__` returns: no `__str__` is
 	// defined or inherited (see `_lower_class_text`).
 	repr_text bool
+	// The int, float, str and bool fields of a dataclass or NamedTuple, in order, when
+	// they are all that Python's text of an instance shows (see `_lower_class_text`), and
+	// those of them declared `float` that may hold a Python int.
+	text_fields      []string
+	text_open_floats []string
 }
 
 pub struct Return {

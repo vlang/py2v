@@ -5,6 +5,10 @@ pub mut:
 	code int
 }
 
+fn (self Piece) str() string {
+	return 'Piece(code=${self.code})'
+}
+
 // @classmethod
 fn Piece.null() Piece {
 	return Piece{

@@ -2457,6 +2457,9 @@ def _node_to_dict(node: ast.AST, mutable_vars: Set[str],
         result["is_protocol"] = _is_protocol_class(node)
         result["type_params"] = _extract_generic_type_params(node)
         result["repr_text"] = getattr(node, "_repr_text", False)
+        text_name, text_fields = getattr(node, "_text_fields", ("", []))
+        result["text_fields"] = text_fields if text_name == node.name else []
+        result["text_open_floats"] = getattr(node, "_text_open_floats", []) if result["text_fields"] else []
         # Extract class-level docstring
         if (node.body
                 and isinstance(node.body[0], ast.Expr)
@@ -6115,9 +6118,72 @@ def _lower_dataclass_fields(tree: ast.Module) -> None:
                     if not hasattr(part, "lineno"):
                         ast.copy_location(part, stmt.value)
             stmt.value = value
+            stmt._field_call = True
+            # `repr=False` leaves the field out of the text: not with `init` or `kw_only`,
+            # which change the field a positional argument goes to
+            stmt._text_hidden = (isinstance(keywords.get("repr"), ast.Constant)
+                                 and keywords["repr"].value is False
+                                 and not {"init", "kw_only"} & keywords.keys())
 
 
-def _lower_class_text(tree: ast.Module, table: Optional[symbols.SymbolTable]) -> None:
+def _shows_float(node: Optional[ast.AST], floats: Iterable[int] = ()) -> bool:
+    """Syntax whose value is a float whatever numbers its other names hold: a float literal,
+    `float(...)`, a true division, a name bound by one of `floats`, or `+`, `-`, `*` with
+    such an operand."""
+    if isinstance(node, ast.UnaryOp):
+        return isinstance(node.op, (ast.USub, ast.UAdd)) and _shows_float(node.operand, floats)
+    if isinstance(node, ast.BinOp):
+        return isinstance(node.op, ast.Div) or isinstance(node.op, (ast.Add, ast.Sub, ast.Mult)) and (
+            _shows_float(node.left, floats) or _shows_float(node.right, floats))
+    if isinstance(node, ast.Call):
+        return (isinstance(node.func, ast.Name) and node.func.id == "float"
+                and getattr(node.func, "_binding", None) is None)
+    if isinstance(node, ast.Name):
+        return getattr(node, "_binding", None) in floats
+    return isinstance(node, ast.Constant) and type(node.value) is float
+
+
+def _float_names(tree: ast.Module, table: symbols.SymbolTable, bound: Dict[str, int],
+                 parents: Dict[ast.AST, ast.AST]) -> Set[int]:
+    """The bindings of a file translated alone that hold nothing but floats: a name bound once,
+    by `name = value`, and a parameter of a module-level function that is only ever called, by
+    its name and without `*` or `**`, where that value and each argument the parameter is
+    given show a float (`_shows_float`)."""
+    sources: Dict[int, List[Optional[ast.AST]]] = {}
+    uses: Dict[str, List[ast.Name]] = {}
+    for n in ast.walk(tree):
+        target = (n.targets[0] if isinstance(n, ast.Assign) and len(n.targets) == 1
+                  else n.target if isinstance(n, ast.AnnAssign) and n.value is not None else None)
+        key = getattr(target, "_binding", None) if isinstance(target, ast.Name) else None
+        if key is not None and len(table.bindings[key].sites) == 1:
+            sources[key] = [n.value]
+        if isinstance(n, ast.Name):
+            uses.setdefault(n.id, []).append(n)
+    for fn in tree.body:
+        calls = [parents.get(n) for n in uses.get(getattr(fn, "name", ""), [])]
+        if not (isinstance(fn, ast.FunctionDef) and not fn.decorator_list and bound.get(fn.name) == 1
+                and not table.bindings[fn._binding].rebound
+                and all(isinstance(c, ast.Call) and c.func is n and all(k.arg for k in c.keywords)
+                        and not any(isinstance(a, ast.Starred) for a in c.args)
+                        for n, c in zip(uses.get(fn.name, []), calls))):
+            continue
+        params = fn.args.posonlyargs + fn.args.args
+        defaults = dict(zip([p.arg for p in params][::-1], fn.args.defaults[::-1]))
+        for i, p in enumerate(params):
+            if not table.bindings[p._binding].rebound:
+                sources[p._binding] = [c.args[i] if i < len(c.args) else next(
+                    (k.value for k in c.keywords if k.arg == p.arg), defaults.get(p.arg)) for c in calls]
+    floats: Set[int] = set()
+    while True:
+        shown = {key for key, values in sources.items()
+                 if key not in floats and all(_shows_float(v, floats) for v in values)}
+        if not shown:
+            return floats
+        floats |= shown
+
+
+def _lower_class_text(tree: ast.Module, table: Optional[symbols.SymbolTable],
+                      standalone: bool) -> None:
     """Python's `str()` of an instance is its `repr()` unless the class says otherwise, while V
     prints a struct dump. Decided from the file's own syntax, for a module-level class whose
     name is bound once, in a file with no star import, no name `str` and no text hook assigned
@@ -6130,7 +6196,16 @@ def _lower_class_text(tree: ast.Module, table: Optional[symbols.SymbolTable]) ->
       `NamedTuple`, `Generic` or `ABC`; `__repr__` is one plain method of `self` declared
       `-> str`, and no method of that name changes its object. So is an undecorated class
       with one such base and no `__repr__` of its own. The backend refuses the text where
-      the f-strings or `%` formats of `__repr__` lose a conversion or format."""
+      the f-strings or `%` formats of `__repr__` lose a conversion or format.
+    - A dataclass (no `repr=` option) or NamedTuple with no other base and no subclass, whose
+      body is methods that are not dunder hooks and fields annotated `int`, `float`, `str` or
+      `bool`, none made by `field(...)` but one that says `repr=False`, records the names of
+      the others in `_text_fields`: the backend writes `str()` giving `Name(field=repr, ...)`.
+      Not where the file binds a name of a module that text imports (`pyrt`, `strconv`).
+      Python keeps an int given to a `float` field and prints it as an int, while py2v holds
+      an f64: a float field is listed in `_text_open_floats`, where the backend refuses the
+      text of an integral value, unless every value the file stores in it is a float
+      (`_shows_float`, `_float_names`)."""
     if table is None or any(scope.has_star_import for scope in table.scopes):
         return
     hooks = {"__str__", "__format__", "str"}
@@ -6146,6 +6221,8 @@ def _lower_class_text(tree: ast.Module, table: Optional[symbols.SymbolTable]) ->
                and bound.get(stmt.name) == 1 and not table.bindings[stmt._binding].rebound}
     own = {name: {b.name for b in table.bindings if table.scopes[b.scope]._node is cls}
            for name, cls in classes.items()}
+    subclassed = {n.id for c in ast.walk(tree) if isinstance(c, ast.ClassDef)
+                  for base in c.bases for n in ast.walk(base) if isinstance(n, ast.Name)}
 
     def plain(cls: ast.ClassDef) -> bool:
         return not cls.keywords and all(
@@ -6188,6 +6265,77 @@ def _lower_class_text(tree: ast.Module, table: Optional[symbols.SymbolTable]) ->
                     and isinstance(cls.bases[0], ast.Name) and cls.bases[0].id in classes
                     and unhooked(cls) and getattr(classes[cls.bases[0].id], "_repr_text", False)):
                 cls._repr_text = True
+
+    scalars = {"int", "float", "bool", "str"}
+    for name, cls in classes.items():
+        fields = [s for s in cls.body if isinstance(s, ast.AnnAssign)]
+        names = [s.target.id for s in fields if isinstance(s.target, ast.Name)]
+        decorator = cls.decorator_list[0] if len(cls.decorator_list) == 1 else None
+        record = (not cls.bases and decorator is not None and not getattr(decorator, "args", [])
+                  and all(k.arg not in (None, "repr") for k in getattr(decorator, "keywords", []))
+                  if cls.decorator_list else len(cls.bases) == 1
+                  and _qualified_import(cls.bases[0], paths) == "typing.NamedTuple")
+        if (record and unhooked(cls) and name not in subclassed and names and name.isascii()
+                and not any(n.startswith("__") for n in own[name])
+                and not getattr(cls, "type_params", [])
+                and not (scalars | {"pyrt", "strconv"}) & bound.keys() and len(names) == len(fields)
+                and all(isinstance(s, (ast.AnnAssign, ast.FunctionDef, ast.Pass))
+                        or isinstance(s, ast.Expr) and isinstance(s.value, ast.Constant)
+                        for s in cls.body)
+                and all(isinstance(s.annotation, ast.Name) and s.annotation.id in scalars
+                        and s.target.id.isascii() and getattr(s, "_text_hidden", not hasattr(s, "_field_call"))
+                        and not table.bindings[s.target._binding].rebound
+                        and not any(isinstance(n, ast.Call) for n in ast.walk(s))
+                        for s in fields)
+                and all(n.attr in names for n in ast.walk(cls)
+                        if isinstance(n, ast.Attribute) and not isinstance(n.ctx, ast.Load))):
+            cls._text_fields = (name, [s.target.id for s in fields if not getattr(s, "_text_hidden", False)])
+
+    def given(call: ast.Call, fields: List[ast.AnnAssign]) -> Dict[Optional[str], Optional[ast.AST]]:
+        """The value a constructor call gives each field, none where it unpacks `*` or `**`."""
+        values: Dict[Optional[str], Optional[ast.AST]] = {s.target.id: s.value for s in fields}
+        values.update(zip(list(values), call.args))
+        values.update((k.arg, k.value) for k in call.keywords)
+        unpacked = None in values or any(isinstance(a, ast.Starred) for a in call.args)
+        return dict.fromkeys(values) if unpacked else values
+
+    # A float field is open where one of these may give it something else: a constructor call
+    # (its values, the defaults it leaves), a store through an attribute of that name, any other
+    # use of the class (a classmethod's `cls`), or a hook that writes attributes or instances.
+    parents = {child: parent for parent in ast.walk(tree) for child in ast.iter_child_nodes(parent)}
+    floats = _float_names(tree, table, bound, parents) if standalone else set()
+    annotations = {m for n in ast.walk(tree) for a in (getattr(n, "annotation", None), getattr(n, "returns", None))
+                   if isinstance(a, ast.AST) for m in ast.walk(a)}
+    hooked = not standalone or any(
+        isinstance(n, ast.Name) and n.id in ("setattr", "vars")
+        or isinstance(n, ast.Attribute) and n.attr in ("__dict__", "__setattr__", "__class__", "_replace", "_make")
+        or _qualified_import(n, paths) in ("dataclasses.replace", "copy.replace")
+        or isinstance(n, ast.Call) and isinstance(n.func, ast.Call) and isinstance(n.func.func, ast.Name)
+        and n.func.func.id == "type" for n in ast.walk(tree))
+    for name, cls in classes.items():
+        fields = [s for s in cls.body if isinstance(s, ast.AnnAssign)]
+        shown = getattr(cls, "_text_fields", ("", []))[1]
+        wanted = [s.target.id for s in fields if shown and s.annotation.id == "float" and s.target.id in shown]
+        # opened by what is not a constructor call, and by the values constructor calls give
+        stored = set(wanted) if hooked or any(
+            isinstance(d, ast.Name) and d.id == "classmethod"
+            for s in cls.body if isinstance(s, ast.FunctionDef) for d in s.decorator_list) else set()
+        called: Set[str] = set()
+        for n in ast.walk(tree) if wanted else ():
+            user = parents.get(n)
+            if isinstance(n, ast.Name) and n.id == name and n not in annotations:
+                if isinstance(user, ast.Call) and user.func is n:
+                    values = given(user, fields)
+                    called.update(f for f in wanted if not _shows_float(values[f], floats))
+                elif not (isinstance(user, ast.Call) and isinstance(user.func, ast.Name)
+                          and user.func.id == "isinstance" and n in user.args[1:]):
+                    stored.update(wanted)
+            elif isinstance(n, ast.Attribute) and n.attr in wanted and not isinstance(n.ctx, ast.Load):
+                if not (isinstance(user, (ast.Assign, ast.AnnAssign)) and _shows_float(user.value, floats)
+                        or isinstance(user, ast.AugAssign)
+                        and isinstance(user.op, (ast.Add, ast.Sub, ast.Mult, ast.Div))):
+                    stored.add(n.attr)
+        cls._text_open_floats = [f for f in wanted if f in stored | called]
 
 
 def _drop_doctest_runs(tree: ast.Module) -> None:
@@ -11726,7 +11874,7 @@ def process_file(file_path: str, project: Optional[ProjectFacts] = None) -> str:
 
     # Lexical bindings on the final scope structure, then the types the code shows
     table = _resolve_bindings(tree)
-    _lower_class_text(tree, table)
+    _lower_class_text(tree, table, standalone=project is None)
     if _select_target_definitions(tree, table, project):
         table = _resolve_bindings(tree)
     siblings = _sibling_summaries(project)
