@@ -10329,6 +10329,8 @@ def _loop_comprehensions(tree: ast.Module, facts: Optional[infer.TypeFacts]) -> 
             (a.asname or a.name).split(".")[0] == "set" or a.name == "*" for a in n.names)
         or isinstance(n, ast.ExceptHandler) and n.name == "set"
         for n in ast.walk(tree))
+    # the builtins that read a set's items without showing their order or the set's text
+    item_readers = ("sorted", "len", "sum", "min", "max", "any", "all")
 
     def spelled(node: ast.AST) -> Optional[str]:
         type_id = getattr(node, "_assumed", None)
@@ -10336,14 +10338,43 @@ def _loop_comprehensions(tree: ast.Module, facts: Optional[infer.TypeFacts]) -> 
             type_id = getattr(node, "_type", None)
         return _annotation_for_type(facts.types, type_id) if type_id is not None else None
 
+    def items_only(user: ast.AST, part: ast.AST) -> bool:
+        """Whether `user` reads only the items of the set `part`. A lowered set is a V array,
+        whose order and text are not the set's, so it may stand for the set only here."""
+        if isinstance(user, ast.Call):
+            return (isinstance(user.func, ast.Name) and user.func.id in item_readers
+                    and getattr(user.func, "_binding", None) is None
+                    and len(user.args) == 1 and user.args[0] is part and not user.keywords)
+        return (isinstance(user, ast.Compare) and len(user.ops) == 1
+                and isinstance(user.ops[0], (ast.In, ast.NotIn)) and user.comparators[0] is part)
+
+    def mark_item_sets(fn: ast.FunctionDef, given: List[ast.stmt], taken: Dict[str, int]) -> None:
+        """Mark the set comprehensions of `fn` that may be lowered: the only argument of one
+        of `item_readers`, the right side of `in`, or the value of a local name that is
+        assigned once and read nowhere else."""
+        uses = [(user, part) for user in ast.walk(fn) for part in ast.iter_child_nodes(user)]
+        shown = {part.id for user, part in uses if isinstance(part, ast.Name)
+                 and isinstance(part.ctx, ast.Load) and not items_only(user, part)}
+        for user, part in uses:
+            if isinstance(part, ast.SetComp) and items_only(user, part):
+                part._items_only = True
+        for stmt in given:
+            targets = stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target]
+            if (len(targets) == 1 and isinstance(targets[0], ast.Name)
+                    and taken.get(targets[0].id) == 1 and targets[0].id not in shown):
+                stmt.value._items_only = True
+
     def wanted(node: ast.AST, allow_walrus: bool = False) -> bool:
         if not isinstance(node, (ast.ListComp, ast.GeneratorExp, ast.DictComp, ast.SetComp)):
             return False
         if any(g.is_async for g in node.generators):
             return False
-        if isinstance(node, ast.SetComp) and set_hidden:
-            return False
         item = spelled(node.elt) if isinstance(node, ast.SetComp) else None
+        # a V array tells its items apart by value, as a set does for these scalars
+        if isinstance(node, ast.SetComp) and (
+                set_hidden or not getattr(node, "_items_only", False)
+                or item not in ("int", "float", "str", "bool")):
+            return False
         if item in ("int", "float"):
             # V declares what the annotations say, and a float annotation also admits an int,
             # which an array of f64 would print as a float: the loop is written only where
@@ -10475,14 +10506,17 @@ def _loop_comprehensions(tree: ast.Module, facts: Optional[infer.TypeFacts]) -> 
             parts = [node.value]
         elif isinstance(node, (ast.Tuple, ast.List, ast.Set)):
             parts = list(node.elts)
-        elif isinstance(node, ast.Dict) and any(isinstance(n, ast.SetComp) for n in ast.walk(node)):
+        elif isinstance(node, ast.Dict) and any(wanted(n) for n in ast.walk(node)
+                                                 if isinstance(n, ast.SetComp)):
             for key, value in zip(node.keys, node.values):
                 if key is not None:
                     parts.append(key)
                 parts.append(value)
-        elif isinstance(node, ast.JoinedStr) and any(isinstance(n, ast.SetComp) for n in ast.walk(node)):
+        elif isinstance(node, ast.JoinedStr) and any(wanted(n) for n in ast.walk(node)
+                                                 if isinstance(n, ast.SetComp)):
             parts = list(node.values)
-        elif isinstance(node, ast.FormattedValue) and any(isinstance(n, ast.SetComp) for n in ast.walk(node)):
+        elif isinstance(node, ast.FormattedValue) and any(wanted(n) for n in ast.walk(node)
+                                                 if isinstance(n, ast.SetComp)):
             parts = [node.value]
             if node.format_spec is not None:
                 parts.append(node.format_spec)
@@ -10661,6 +10695,7 @@ def _loop_comprehensions(tree: ast.Module, facts: Optional[infer.TypeFacts]) -> 
             continue
         # every name the function itself binds: a loop name equal to one would change it
         taken = {a.arg: 1 for a in ast.walk(fn.args) if isinstance(a, ast.arg)}
+        given: List[ast.stmt] = []
         pending = list(fn.body)
         while pending:
             node = pending.pop()
@@ -10674,7 +10709,11 @@ def _loop_comprehensions(tree: ast.Module, facts: Optional[infer.TypeFacts]) -> 
             elif isinstance(node, (ast.Global, ast.Nonlocal)):
                 for name in node.names:
                     taken[name] = taken.get(name, 0) + 2
+            elif (isinstance(node, (ast.Assign, ast.AnnAssign))
+                  and isinstance(node.value, ast.SetComp)):
+                given.append(node)
             pending.extend(ast.iter_child_nodes(node))
+        mark_item_sets(fn, given, taken)
         rewrite(fn.body, taken)
 
 

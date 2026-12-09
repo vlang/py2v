@@ -5,13 +5,7 @@ fn sorted(values []int) int {
 }
 
 fn counted(xs []int, ys []int) int {
-	mut py2v_comp1 := []int{}
-	for x in xs {
-		for y in ys {
-			py2v_comp1 << x + y
-		}
-	}
-	return sorted(py2v_distinct1(py2v_comp1))
+	return sorted(py2v_distinct1(xs.map(it + y)))
 }
 
 @[noreturn]
