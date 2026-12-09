@@ -190,5 +190,5 @@ fn py2v_format_trim1(value string) string {
 
 fn main() {
 	v_ := 1.25
-	println(f64('${py2v_format1(v_, '', '', '', false, 0, '', 2, 'f')}'))
+	println(float('${py2v_format1(v_, '', '', '', false, 0, '', 2, 'f')}'))
 }
