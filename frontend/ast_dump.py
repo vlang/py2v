@@ -7997,9 +7997,11 @@ def _plan_error_propagation(tree: ast.Module, table: Optional[symbols.SymbolTabl
                   for n in nodes for key in ("id", "attr", "name"))
     # Injecting the pyrt runtime import would collide with a Python binding of that name.
     # Fall back to master's map emission rather than changing otherwise correct code.
+    # Only the program's own bindings count: the dynamic lowering adds loads of `pyrt`.
     runtime_name_shadowed = any(
-        (isinstance(n, ast.Name) and n.id == "pyrt")
+        (isinstance(n, ast.Name) and n.id == "pyrt" and not isinstance(n.ctx, ast.Load))
         or (isinstance(n, ast.arg) and n.arg == "pyrt")
+        or (isinstance(n, ast.ExceptHandler) and n.name == "pyrt")
         or (isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
             and n.name == "pyrt")
         or (isinstance(n, ast.alias) and (n.asname or n.name.split(".")[0]) == "pyrt")
