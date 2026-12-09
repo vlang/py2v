@@ -8723,6 +8723,8 @@ def _v_spelling(name: str) -> str:
 _RUNTIME_ERROR_HELPERS = ("__py2v__.checked_text_index", "__py2v__.native_list_index",
                           "__py2v__.enum_lookup", "__py2v__.max_integer_key")
 _VALUE_ERROR_HELPERS = ("__py2v__.int_base", "__py2v__.int_text", "__py2v__.modular_pow")
+# Their ValueError is native only where caught, so they never decide the file's error mode.
+_STRING_VALUE_ERROR_HELPERS = ("__py2v__.string_search_index",)
 
 
 def _plan_error_propagation(tree: ast.Module, table: Optional[symbols.SymbolTable],
@@ -9252,7 +9254,8 @@ def _plan_error_propagation(tree: ast.Module, table: Optional[symbols.SymbolTabl
             return may_reach_handler
         if (api_name.startswith(("__py2v__.checked_", "__py2v__.native_value_error_",
                                  "__py2v__.native_index_error_"))
-                or api_name in _RUNTIME_ERROR_HELPERS + _VALUE_ERROR_HELPERS):
+                or api_name in _RUNTIME_ERROR_HELPERS + _VALUE_ERROR_HELPERS
+                + _STRING_VALUE_ERROR_HELPERS):
             return True
         entry = api.get(api_name) or api.get("__pyrt__." + api_name)
         if entry and entry.get("raises"):
@@ -9454,6 +9457,9 @@ def _plan_native_exceptions(tree: ast.Module, table: symbols.SymbolTable,
                 if not (getattr(node, "_guard", 0) or getattr(node, "_propagate", False)
                         or id(node) in entry_calls):
                     return False
+                helpers.append((node, "value_error_" + name.split(".", 1)[1]))
+            if name in _STRING_VALUE_ERROR_HELPERS and (getattr(node, "_guard", 0)
+                                                        or getattr(node, "_propagate", False)):
                 helpers.append((node, "value_error_" + name.split(".", 1)[1]))
             if name == "__py2v__.list_pop" and (getattr(node, "_guard", 0)
                                                 or getattr(node, "_propagate", False)):
@@ -12073,6 +12079,7 @@ def process_file(file_path: str, project: Optional[ProjectFacts] = None) -> str:
     _erase_typing_casts(tree, table)
     string_sites.refuse_string_identity(tree, table)
     string_sites.lower_string_conversions(tree, table)
+    string_sites.mark_string_search(tree, table)
     _lower_literal_text(tree, table, closed_file=project is None)
     _expand_bool_calls(tree)
     _detect_class_methods(tree, table)

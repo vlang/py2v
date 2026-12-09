@@ -2,7 +2,72 @@ module main
 
 import strings
 
-fn main_func() {
+type Py2vErrorArg = bool | i64 | string
+
+fn (arg Py2vErrorArg) str() string {
+	return match arg {
+		bool {
+			if arg { 'True' } else { 'False' }
+		}
+		i64 { arg.str() }
+		string { arg }
+	}
+}
+
+struct Py2vErrorArgs {
+	values []Py2vErrorArg
+}
+
+fn (args Py2vErrorArgs) str() string {
+	mut parts := []string{cap: args.values.len}
+	for value in args.values {
+		if value is string {
+			quote := if value.contains('\x27') && !value.contains('\x22') { '\x22' } else { '\x27' }
+			escaped := value.replace('\\', '\\\\').replace('\n', '\\n').replace('\r', '\\r').replace('\t', '\\t').replace(quote, '\\' + quote)
+			parts << quote + escaped + quote
+		} else {
+			parts << value.str()
+		}
+	}
+	suffix := if parts.len == 1 { ',)' } else { ')' }
+	return '(' + parts.join(', ') + suffix
+}
+
+struct Py2vErrorData {
+	args     Py2vErrorArgs
+	original ?IError
+	cause    ?IError
+}
+
+fn (data Py2vErrorData) str() string {
+	if data.args.values.len > 1 {
+		return data.args.str()
+	}
+	value := data.args.values[0] or { return '' }
+	return value.str()
+}
+
+struct Py2vErrorValueError {
+	Error
+	data Py2vErrorData
+}
+
+fn (err Py2vErrorValueError) msg() string {
+	return err.data.str()
+}
+
+@[noreturn]
+fn py2v_uncaught_exception1(err IError) {
+	class_name := match err {
+		Py2vErrorValueError { 'ValueError' }
+		else { panic(err) }
+	}
+	message := err.msg()
+	eprintln(if message == '' { class_name } else { class_name + ': ' + message })
+	exit(1)
+}
+
+fn main_func_py() ! {
 	s := 'hello world'
 	println(s.capitalize())
 	println(s.title())
@@ -12,9 +77,9 @@ fn main_func() {
 	println(tabbed.expand_tabs(4))
 	b := 'hello'.bytes()
 	println(py2v_bytes_text1(b))
-	idx := 'hello world'.index('world') or { panic('value not found') }
+	idx := (py2v_string_search_index1('hello world', 'world', 0, 9223372036854775807, false) or { return IError(Py2vErrorValueError{ data: Py2vErrorData{ args: Py2vErrorArgs{ values: [Py2vErrorArg(err.msg())] } } }) })
 	println(idx)
-	println('banana'.count('a'))
+	println(py2v_string_search1('banana', 'a', 0, 9223372036854775807, 'count'))
 	println(if ('123'.len > 0 && '123'.bytes().all(fn (c u8) bool { return c.is_digit() })) {
 		'True'
 	} else {
@@ -55,6 +120,60 @@ fn py2v_bytes_text1(value []u8) string {
 	return text.str()
 }
 
+fn py2v_string_search_range1(text string, start i64, end i64) (string, int, bool) {
+	chars := text.runes()
+	size := i64(chars.len)
+	left := if start < 0 { start + size } else { start }
+	right := if end < 0 { end + size } else { end }
+	lo := if left < 0 { 0 } else { left }
+	hi := if right < 0 {
+		i64(0)
+	} else if right > size {
+		size
+	} else {
+		right
+	}
+	if lo > hi {
+		return '', 0, false
+	}
+	return chars[int(lo)..int(hi)].string(), int(lo), true
+}
+
+fn py2v_string_search1(text string, needle string, start i64, end i64, method string) int {
+	window, offset, valid := py2v_string_search_range1(text, start, end)
+	if !valid {
+		return if method == 'count' { 0 } else { -1 }
+	}
+	if needle == '' {
+		return match method {
+			'count' { window.len_utf8() + 1 }
+			'rfind' { offset + window.len_utf8() }
+			else { offset }
+		}
+	}
+	if method == 'count' {
+		return window.count(needle)
+	}
+	at := if method == 'rfind' {
+		window.last_index(needle) or { return -1 }
+	} else {
+		window.index(needle) or { return -1 }
+	}
+	return offset + window[..at].len_utf8()
+}
+
+fn py2v_string_search_index1(text string, needle string, start i64, end i64, reverse bool) !int {
+	position := py2v_string_search1(text, needle, start, end, if reverse { 'rfind' } else { 'find' })
+	if position < 0 {
+		return error('substring not found')
+	}
+	return position
+}
+
+fn py2v_entry1() ! {
+	main_func_py()!
+}
+
 fn main() {
-	main_func()
+	py2v_entry1() or { py2v_uncaught_exception1(err) }
 }
