@@ -3917,6 +3917,28 @@ def _inline_local_raises(tree: ast.Module, table: Optional[symbols.SymbolTable])
     return changed
 
 
+def _mark_length_extremes(tree: ast.Module, table: Optional[symbols.SymbolTable]) -> None:
+    """Select the string-array specialization only for the actual builtin names."""
+    if table is None or any(scope.has_star_import for scope in table.scopes):
+        return
+    handlers = any(isinstance(node, (ast.Try, ast.TryStar)) for node in ast.walk(tree))
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                and node.func.id in ("max", "min") and node.func._binding is None
+                and len(node.args) == 1 and not isinstance(node.args[0], ast.Starred)
+                and len(node.keywords) == 1 and node.keywords[0].arg == "key"):
+            continue
+        key = node.keywords[0].value
+        if not (isinstance(key, ast.Name) and key.id == "len" and key._binding is None):
+            continue
+        values = node.args[0]
+        nonempty = (isinstance(values, ast.List)
+                    and any(not isinstance(item, ast.Starred) for item in values.elts))
+        node._stdlib_operation = ("__py2v__.length_extreme_exception"
+                                  if handlers and not nonempty else "__py2v__.length_extreme")
+        node._api_returns = "str"
+
+
 def _select_target_definitions(tree, table, project) -> bool:
     """Choose definition branches fixed by the native translation target."""
     if table is None:
@@ -11643,6 +11665,7 @@ def process_file(file_path: str, project: Optional[ProjectFacts] = None) -> str:
         table = _resolve_bindings(tree)
     _mark_math_members(tree, table)
     _mark_math_operations(tree, table)
+    _mark_length_extremes(tree, table)
     if project is None:
         _mark_numeric_methods(tree)
     _guard_nested_format_errors(tree)

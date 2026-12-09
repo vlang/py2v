@@ -1495,6 +1495,23 @@ fn (mut t VTranspiler) runtime_helper_declaration(kind string) string {
 	}
 }'
 		}
+		'length_extreme' {
+			"fn ${name}(words []string, longest bool) string {
+	if words.len == 0 {
+		panic('max/min of an empty sequence')
+	}
+	mut best := words[0]
+	mut length := best.len_utf8()
+	for word in words[1..] {
+		next := word.len_utf8()
+		if (longest && next > length) || (!longest && next < length) {
+			best = word
+			length = next
+		}
+	}
+	return best
+}"
+		}
 		'format_nested_radix' {
 			radix := t.runtime_helper_name('format_radix')
 			'fn ${name}[T](value T, width int, kind string) string {' + r"

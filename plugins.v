@@ -2226,6 +2226,13 @@ pub fn dispatch_builtin(mut t VTranspiler, fname string, node Call, args []strin
 }
 
 fn dispatch_builtin_impl(mut t VTranspiler, fname string, node Call, args []string) DispatchResult {
+	if node.api == '__py2v__.length_extreme_exception' {
+		return DispatchResult{t.unsupported_site('length_extreme', 'an empty iterable can raise across a Python exception handler', ''), true, ''}
+	}
+	if node.api == '__py2v__.length_extreme' {
+		helper := t.runtime_helper('length_extreme')
+		return DispatchResult{'${helper}(${args[0]}, ${fname == 'max'})', true, ''}
+	}
 	if fname in ['max', 'min'] {
 		if code := t.extreme_code(node, fname, args) {
 			return DispatchResult{code, true, ''}
