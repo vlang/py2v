@@ -148,6 +148,9 @@ json_runtime_options.v	10
 keyerror_defaultdict.v	3
 keyerror_present.v	8
 keyerror_read.v	36
+keyerror_review_args.v	10
+keyerror_review_args_index.v	3
+keyerror_review_pyrt_name.v	1
 keyerror_uncaught.v	1
 keyerror_uncaught_int.v	2
 keyerror_write.v	19
