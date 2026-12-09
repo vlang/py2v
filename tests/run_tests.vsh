@@ -202,6 +202,8 @@ fn compare_fixture(fixture ExecutionCase) ExecutionResult {
 		'empty_set_uncaught' { "AttributeError: 'set' object has no attribute 'append'" }
 		'exception_propagation_uncaught' { 'ValueError: invalid value' }
 		'list_pop_index_uncaught' { 'IndexError: pop from empty list' }
+		'keyerror_uncaught' { "KeyError: 'zz'" }
+		'keyerror_uncaught_int' { 'KeyError: 5' }
 		'sys_exit' { 'OK' }
 		else { '' }
 	}

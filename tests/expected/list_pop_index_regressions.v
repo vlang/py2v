@@ -4,6 +4,11 @@ import pyrt
 
 type Any = pyrt.Value
 
+fn py2v_map_key1[K, V](m map[K]V, key K) K {
+	if key !in m { pyrt.fail(pyrt.key_error(pyrt.box(key))) }
+	return key
+}
+
 fn py2v_list_pop1[T](mut items []T, index int) T {
 	position := if index < 0 { items.len + index } else { index }
 	if position < 0 || position >= items.len {
@@ -46,12 +51,12 @@ fn main() {
 	d1 := {
 		'a': pyrt.list_ref[int]([1, 2])
 	}
-	mut a1 := d1['a']
+	mut a1 := d1[py2v_map_key1(d1, 'a')]
 	println((py2v_list_pop1[int](mut a1.items, 0)).str())
 	d2 := {
 		'a': pyrt.list_ref[int]([1, 2])
 	}
-	mut a2 := d2['a']
+	mut a2 := d2[py2v_map_key1(d2, 'a')]
 	println((py2v_list_pop1[int](mut a2.items, 0)).str() + ' ' + (if true {
 		'True'
 	} else {
@@ -60,7 +65,7 @@ fn main() {
 	d3 := {
 		'a': pyrt.list_ref[int]([1, 2])
 	}
-	mut a3 := d3['a']
+	mut a3 := d3[py2v_map_key1(d3, 'a')]
 	println((py2v_list_pop1[int](mut a3.items, 0)).str() + ' ' + (if 1 == 1 {
 		'True'
 	} else {
@@ -69,29 +74,29 @@ fn main() {
 	d4 := {
 		'a': pyrt.list_ref[int]([1, 2])
 	}
-	mut a4 := d4['a']
+	mut a4 := d4[py2v_map_key1(d4, 'a')]
 	println((py2v_list_pop1[int](mut a4.items, 0)).str() + ' ' + ((d4['b'] or { pyrt.list_ref[int]([]int{}) }).items.str()).str())
 	d5 := {
 		'a': pyrt.list_ref[int]([1, 2])
 	}
-	mut a5 := d5['a']
+	mut a5 := d5[py2v_map_key1(d5, 'a')]
 	println(py2v_integer_sum1([py2v_list_pop1[int](mut a5.items, 0), 99], 0, 'list_pop_index_regressions.py:19'))
 	d6 := {
 		'a': pyrt.list_ref[int]([1, 2])
 	}
-	mut a6 := d6['a']
-	println((d6['a'].items[0]).str() + ' ' + (py2v_list_pop1[int](mut a6.items, 0)).str())
+	mut a6 := d6[py2v_map_key1(d6, 'a')]
+	println((d6[py2v_map_key1(d6, 'a')].items[0]).str() + ' ' + (py2v_list_pop1[int](mut a6.items, 0)).str())
 	d7 := {
 		'a': pyrt.list_ref[int]([1, 2])
 	}
-	mut a7 := d7['a']
+	mut a7 := d7[py2v_map_key1(d7, 'a')]
 	println((py2v_list_pop1[int](mut a7.items, 0)).str() + ' ' + (map[string]Any{
 		'a': 1
 	}.len).str())
 	d8 := {
 		'a': pyrt.list_ref[int]([1, 2])
 	}
-	mut a8 := d8['a']
+	mut a8 := d8[py2v_map_key1(d8, 'a')]
 	println('ok:' + (py2v_list_pop1[int](mut a8.items, 0)).str())
 	mut native := [1, 2]
 	println(py2v_integer_sum1([py2v_list_pop1[int](mut native, 0), 99], 0, 'list_pop_index_regressions.py:34'))

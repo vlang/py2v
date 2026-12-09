@@ -88,7 +88,7 @@ fn digits_py(bands []Any) !string {
 		if !pyrt.has(pyrt.box(colors), color) {
 			return IError(Py2vErrorValueError{ data: Py2vErrorData{ args: Py2vErrorArgs{ values: [Py2vErrorArg(pyrt.str(color) + ' is not a color')] } } })
 		}
-		out = out + (colors[pyrt.to_str(color)]).str()
+		out = out + (py2v_map_get1[string, int](colors, pyrt.to_str(color))).str()
 	}
 	return out
 }
@@ -101,13 +101,22 @@ fn tally(keys []Any) int {
 	for k in keys {
 		if (pyrt.type_name(k) in ['str']) {
 			mut py2v_container1 := &counts
-			py2v_index2 := pyrt.to_str(k)
+			py2v_index2 := py2v_map_key1(*py2v_container1, pyrt.to_str(k))
 			py2v_old3 := (*py2v_container1)[py2v_index2]
 			py2v_aug_result4 := py2v_integer_add1(py2v_old3, 1, 'dyn_sink_key.py:19', 'addition')
 			(*py2v_container1)[py2v_index2] = py2v_aug_result4
 		}
 	}
-	return int(py2v_integer_mul1(counts['a'], 10, 'dyn_sink_key.py:20', 'multiplication')) + counts['b']
+	return int(py2v_integer_mul1(py2v_map_get1[string, int](counts, 'a'), 10, 'dyn_sink_key.py:20', 'multiplication')) + py2v_map_get1[string, int](counts, 'b')
+}
+
+fn py2v_map_get1[K, V](m map[K]V, key K) V {
+	return m[key] or { pyrt.fail(pyrt.key_error(pyrt.box(key))) }
+}
+
+fn py2v_map_key1[K, V](m map[K]V, key K) K {
+	if key !in m { pyrt.fail(pyrt.key_error(pyrt.box(key))) }
+	return key
 }
 
 @[noreturn]
@@ -154,7 +163,7 @@ fn py2v_entry1() ! {
 		}
 	}
 	println(tally([pyrt.box('a'), pyrt.box('b'), pyrt.box('a'), pyrt.box(3)].map(Any(it))))
-	println(colors['Red'])
+	println(py2v_map_get1[string, int](colors, 'Red'))
 }
 
 fn main() {

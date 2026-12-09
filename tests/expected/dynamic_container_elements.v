@@ -12,7 +12,7 @@ fn list_element_py(rows []Any) ! {
 }
 
 fn dict_element_py(record map[string]Any) ! {
-	names := record['names']
+	names := record[py2v_map_key1(record, 'names')]
 	println(pyrt.str(pyrt.call_method(pyrt.box(pyrt.item_at(names, pyrt.box(0))), 'upper', [])!))
 	for name in pyrt.elements(names) {
 		println(pyrt.str(pyrt.call_method(pyrt.box(name), 'strip', [])!))
@@ -21,6 +21,11 @@ fn dict_element_py(record map[string]Any) ! {
 
 fn typed_element(names []string) string {
 	return names[0].trim_space()
+}
+
+fn py2v_map_key1[K, V](m map[K]V, key K) K {
+	if key !in m { pyrt.fail(pyrt.key_error(pyrt.box(key))) }
+	return key
 }
 
 fn py2v_entry1() ! {

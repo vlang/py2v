@@ -1,5 +1,7 @@
 module main
 
+import pyrt
+
 fn drain(start int) int {
 	mut queue := [start]
 	mut seen := 0
@@ -21,7 +23,7 @@ fn bfs(graph map[int][]int, start int) []int {
 	for queue.len > 0 {
 		node := py2v_list_pop1[int](mut queue, 0)
 		order << node
-		for neighbor in graph[node] {
+		for neighbor in graph[py2v_map_key1(graph, node)] {
 			if !visited[neighbor] {
 				visited[neighbor] = true
 				queue << neighbor
@@ -67,6 +69,11 @@ fn py2v_integer_add1(a int, b int, site string, operation string) int {
 	min := -max - 1
 	if (b > 0 && a > max - b) || (b < 0 && a < min - b) { py2v_integer_overflow1(site, operation) }
 	return a + b
+}
+
+fn py2v_map_key1[K, V](m map[K]V, key K) K {
+	if key !in m { pyrt.fail(pyrt.key_error(pyrt.box(key))) }
+	return key
 }
 
 @[inline]

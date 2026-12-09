@@ -1,5 +1,7 @@
 module main
 
+import pyrt
+
 pub struct Box {
 pub mut:
 	items []int
@@ -25,7 +27,7 @@ fn longest(words []string) int {
 }
 
 fn lookup(table map[string]int, key string) int {
-	return table[key]
+	return py2v_map_get1[string, int](table, key)
 }
 
 @[noreturn]
@@ -41,6 +43,10 @@ fn py2v_integer_add1(a int, b int, site string, operation string) int {
 	min := -max - 1
 	if (b > 0 && a > max - b) || (b < 0 && a < min - b) { py2v_integer_overflow1(site, operation) }
 	return a + b
+}
+
+fn py2v_map_get1[K, V](m map[K]V, key K) V {
+	return m[key] or { pyrt.fail(pyrt.key_error(pyrt.box(key))) }
 }
 
 fn main() {

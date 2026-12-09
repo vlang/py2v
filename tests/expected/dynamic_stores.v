@@ -5,15 +5,23 @@ import pyrt
 type Any = pyrt.Value
 
 fn fill(status map[string]Any, record Any, text string) {
-	pyrt.set_index(status['tasks'], pyrt.box('total'), pyrt.box(3))
-	pyrt.set_index(status['tasks'], pyrt.box('names'), pyrt.box([pyrt.box('a'), pyrt.box('b')]))
+	pyrt.set_index(status[py2v_map_key1(status, 'tasks')], pyrt.box('total'), pyrt.box(3))
+	pyrt.set_index(status[py2v_map_key1(status, 'tasks')], pyrt.box('names'), pyrt.box([
+		pyrt.box('a'),
+		pyrt.box('b'),
+	]))
 	pyrt.set_index(record, pyrt.box('count'), pyrt.plus(pyrt.item_at(record, pyrt.box('count')), pyrt.box(1)))
 	pyrt.set_index(record, pyrt.box('seen'), pyrt.box(true))
-	println((pyrt.str(pyrt.item_at(status['tasks'], pyrt.box('total')))).str() + ' ' + (pyrt.str(pyrt.item_at(record, pyrt.box('count')))).str() + ' ' + (pyrt.str(pyrt.item_at(record, pyrt.box('seen')))).str())
+	println((pyrt.str(pyrt.item_at(status[py2v_map_key1(status, 'tasks')], pyrt.box('total')))).str() + ' ' + (pyrt.str(pyrt.item_at(record, pyrt.box('count')))).str() + ' ' + (pyrt.str(pyrt.item_at(record, pyrt.box('seen')))).str())
 	println('${py2v_slice_step1(text.runes(), ?int(none), 3, 1).string()} ${py2v_slice_step1(text.runes(), 1, ?int(none), 1).string()} ${py2v_slice_step1(text.runes(), 1, 3, 1).string()}')
 	head := pyrt.slice_of(pyrt.item_at(record, pyrt.box('title')), pyrt.none_, pyrt.box(5))
 	println('${pyrt.str(head)} ${pyrt.length(head)}')
-	println(pyrt.str(pyrt.item_at(pyrt.item_at(status['tasks'], pyrt.box('names')), pyrt.box(0))))
+	println(pyrt.str(pyrt.item_at(pyrt.item_at(status[py2v_map_key1(status, 'tasks')], pyrt.box('names')), pyrt.box(0))))
+}
+
+fn py2v_map_key1[K, V](m map[K]V, key K) K {
+	if key !in m { pyrt.fail(pyrt.key_error(pyrt.box(key))) }
+	return key
 }
 
 fn py2v_slice_step1[T](values []T, lower ?int, upper ?int, step int) []T {

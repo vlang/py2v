@@ -29,8 +29,8 @@ fn show_py(name string) ! {
 			return py2v_raised_1
 		}
 	}
-	println(pyrt.str(config['name']))
-	println(pyrt.str(config['squares']))
+	println(pyrt.str(config[py2v_map_key1(config, 'name')]))
+	println(pyrt.str(config[py2v_map_key1(config, 'squares')]))
 }
 
 fn py2v_typed_list_index1[T](items []T, needle T) !int {
@@ -39,6 +39,11 @@ fn py2v_typed_list_index1[T](items []T, needle T) !int {
 		return pyrt.raise('ValueError', pyrt.repr(pyrt.box(needle)) + ' is not in list')
 	}
 	return index
+}
+
+fn py2v_map_key1[K, V](m map[K]V, key K) K {
+	if key !in m { pyrt.fail(pyrt.key_error(pyrt.box(key))) }
+	return key
 }
 
 fn py2v_entry1() ! {

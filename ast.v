@@ -322,6 +322,8 @@ pub mut:
 	loc           Location
 	v_annotation  ?string
 	is_annotation bool
+	key_read      string // 'load', 'once' or 'store': a dict read that raises KeyError
+	route         int    // where its KeyError goes: guard N, -1 the caller, 0 nowhere
 }
 
 pub struct Slice {

@@ -126,11 +126,11 @@ fn main_func() {
 	}
 	counts['a'] = 10
 	mut py2v_container23 := &counts
-	py2v_index24 := key('a')
+	py2v_index24 := py2v_map_key1(*py2v_container23, key('a'))
 	py2v_old25 := (*py2v_container23)[py2v_index24]
 	py2v_aug_result26 := math.divide_floored[int](py2v_old25, 3).quot
 	(*py2v_container23)[py2v_index24] = py2v_aug_result26
-	println(counts['a'])
+	println(py2v_map_get1[string, int](counts, 'a'))
 	py2v_idx12 := 17
 	mut tail := pyrt.list_ref[&pyrt.ListRef[int]]([pyrt.list_ref[int]([2]), pyrt.list_ref[int]([3])])
 	tail.items[0] = pyrt.list_ref[int]([2])
@@ -221,6 +221,15 @@ fn py2v_integer_power1(a int, b int, site string) int {
 		}
 	}
 	return result
+}
+
+fn py2v_map_key1[K, V](m map[K]V, key K) K {
+	if key !in m { pyrt.fail(pyrt.key_error(pyrt.box(key))) }
+	return key
+}
+
+fn py2v_map_get1[K, V](m map[K]V, key K) V {
+	return m[key] or { pyrt.fail(pyrt.key_error(pyrt.box(key))) }
 }
 
 @[inline]

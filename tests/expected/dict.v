@@ -1,5 +1,7 @@
 module main
 
+import pyrt
+
 fn implicit_keys() bool {
 	codes := {
 		'KEY': 1
@@ -25,14 +27,18 @@ fn return_dict_index_str(key string) int {
 	codes := {
 		'KEY': 1
 	}
-	return codes[key]
+	return py2v_map_get1[string, int](codes, key)
 }
 
 fn return_dict_index_int(key int) string {
 	codes := {
 		1: 'one'
 	}
-	return codes[key]
+	return py2v_map_get1[int, string](codes, key)
+}
+
+fn py2v_map_get1[K, V](m map[K]V, key K) V {
+	return m[key] or { pyrt.fail(pyrt.key_error(pyrt.box(key))) }
 }
 
 fn main() {
