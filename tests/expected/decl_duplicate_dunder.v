@@ -35,6 +35,10 @@ fn (self Sample) py2v_dunder_int() int {
 	return 4
 }
 
+fn (self Sample) str() string {
+	return self.py2v_dunder_repr()
+}
+
 fn main() {
 	sample := Sample{}
 	println(if sample.contains(1) { 'True' } else { 'False' })

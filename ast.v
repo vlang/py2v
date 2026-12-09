@@ -569,6 +569,9 @@ pub mut:
 	docstring_comment      ?string
 	is_protocol            bool
 	type_params            []string
+	// Python's text of an instance is what its `__repr__` returns: no `__str__` is
+	// defined or inherited (see `_lower_class_text`).
+	repr_text bool
 }
 
 pub struct Return {
