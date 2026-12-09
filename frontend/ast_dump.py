@@ -84,6 +84,27 @@ class AnalysisContext:
         return {"int": "int", "float": "float", "str": "string", "bool": "bool",
                 "bytes": "bytes"}.get(kind, "")
 
+    def set_items(self, node: ast.Call) -> str:
+        """`int` or `float` for a builtin `set(x)` whose items are all known to be that one
+        type. Python prints `1`, `1.0` and `True` each in its own way, so only such a set can
+        be sorted as one V array."""
+        if (self.facts is None or not isinstance(node.func, ast.Name) or node.func.id != "set"
+                or getattr(node.func, "_binding", None) is not None
+                or len(node.args) != 1 or node.keywords):
+            return ""
+
+        def items(type_id: Optional[int]) -> str:
+            entry = self.facts.types[type_id] if type_id is not None else {}
+            elem = entry.get("elem") if entry.get("k") == "set" else None
+            return self.facts.types[elem]["k"] if isinstance(elem, int) else ""
+
+        inferred = items(getattr(node, "_type", None))
+        assumed = items(getattr(node, "_assumed", None)) or inferred
+        if assumed == "int":
+            return "int"
+        # a float annotation also admits an int, so a float needs the evidence of every value
+        return "float" if assumed == inferred == "float" else ""
+
     def _holds_declared_float(self, node: ast.AST) -> bool:
         for part in ast.walk(node):
             binding_id = getattr(part, "_binding", None) if isinstance(part, ast.Name) else None
@@ -2686,6 +2707,8 @@ def _node_to_dict(node: ast.AST, mutable_vars: Set[str],
             result["isinstance_nominal"] = nominal
         if getattr(node, "_api", ""):
             result["api"] = node._api
+        elif items := ctx.set_items(node):
+            result["api"] = "__py2v__.set_of:" + items
         if getattr(node, "_propagate", False):
             result["propagate"] = True
         callee = getattr(node, "_callee", None)
@@ -10320,6 +10343,15 @@ def _loop_comprehensions(tree: ast.Module, facts: Optional[infer.TypeFacts]) -> 
             return False
         if isinstance(node, ast.SetComp) and set_hidden:
             return False
+        item = spelled(node.elt) if isinstance(node, ast.SetComp) else None
+        if item in ("int", "float"):
+            # V declares what the annotations say, and a float annotation also admits an int,
+            # which an array of f64 would print as a float: the loop is written only where
+            # the items are of the declared type, and are floats on the evidence of every value
+            kinds = [facts.types[type_id]["k"] if type_id is not None else None for type_id in
+                     (getattr(node.elt, mark, None) for mark in ("_represented", "_type"))]
+            if kinds[0] not in (None, item) or item == "float" and kinds[1] != "float":
+                return False
         unpacks = any(isinstance(g.target, (ast.Tuple, ast.List)) for g in node.generators)
         if not unpacks and len(node.generators) == 1 and not allow_walrus:
             return False

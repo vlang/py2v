@@ -2406,31 +2406,19 @@ fn dispatch_builtin_impl(mut t VTranspiler, fname string, node Call, args []stri
 					arg_type = get_v_annotation(node.args[0])
 				}
 				first := node.args[0]
-				if first is Call && first.func is Name && first.func.id == 'set'
-					&& 'set' !in t.module_functions && !t.is_bound_in_scope('set')
-					&& first.args.len == 1 && first.keywords.len == 0 && first.args[0] is List {
-					mut has_int_literal := false
-					mut has_float_literal := false
-					for elt in (first.args[0] as List).elts {
-						if elt is Constant {
-							if elt.value is int || elt.value is i64 || elt.value is u64 {
-								has_int_literal = true
-							}
-							if elt.value is f64 {
-								has_float_literal = true
-							}
-						}
-					}
-					if has_int_literal && has_float_literal {
-						return DispatchResult{t.unsupported_site('sorted_mixed_numeric_set',
-							'mixed integer and float set literals require preservation of Python numeric identity', ''), true, ''}
-					}
-				}
 				if arg_type == '' && first is Call && first.func is Name && first.func.id == 'set'
 					&& 'set' !in t.module_functions && !t.is_bound_in_scope('set')
 					&& first.args.len == 1 && first.keywords.len == 0 {
 					// the distinct items of a native array keep its element type
 					arg_type = t.infer_expr_type(first.args[0])
+					// Python prints 1, 1.0 and True each in its own way, and a V array holds one
+					// type: it stands for the set only where the frontend proved that same type.
+					proven := first.api.all_after('__py2v__.set_of:')
+					if (arg_type in ['[]int', '[]i64'] && proven != 'int')
+						|| (arg_type == '[]f64' && proven != 'float') {
+						return DispatchResult{t.unsupported_site('sorted_mixed_numeric_set',
+							'a set that may hold int beside float or bool keeps the Python type of each item', ''), true, ''}
+					}
 				}
 				if arg_type == '' && first is GeneratorExp {
 					// a generator of strings is emitted as an array of strings
