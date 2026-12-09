@@ -108,6 +108,8 @@ std_decl_sys_before_import	does-not-compile	undefined ident: `sys` (read before 
 stdio	does-not-compile	undefined ident: `sys`
 string_identity_literal_concat	differs	line 1: CPython [string_identity_literal_concat.py:2: SyntaxWarning: "is" with 'str' literal. Did you mean "=="?], V [True] (CPython warns at compile time; the printed values match)
 string_identity_refusal	does-not-compile	unknown function: py2v_unsupported_str_identity
+string_iterator_escape_refusal	does-not-compile	unknown function: py2v_unsupported_string_reversed
+string_tuple_escape_refusal	does-not-compile	unknown function: py2v_unsupported_string_tuple
 subparser_nonargparse	does-not-compile	cannot use `CustomBuilder` as `Any` in argument 1 to `add_custom_py`
 subscript_slice_axis	does-not-compile	field `start` does not exist or have the same type in these sumtype `pyrt.Value` variants:
 super_calls	does-not-compile	unknown function: py2v_unsupported_super_init
