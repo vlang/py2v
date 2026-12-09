@@ -40,6 +40,7 @@ import infer
 import symbols
 import list_refs
 import string_sites
+import static_string_values
 
 
 @dataclass
@@ -12078,6 +12079,7 @@ def process_file(file_path: str, project: Optional[ProjectFacts] = None) -> str:
     _lower_exit_statements(tree, table)
     _erase_typing_casts(tree, table)
     string_sites.refuse_string_identity(tree, table)
+    static_string_values.fold_static_methods(tree, table, project is None)
     string_sites.lower_string_conversions(tree, table)
     string_sites.fold_displayed_string_operations(tree, table)
     string_sites.mark_string_search(tree, table)

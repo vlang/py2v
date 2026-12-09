@@ -69,8 +69,8 @@ fn py2v_uncaught_exception1(err IError) {
 
 fn main_func_py() ! {
 	s := 'hello world'
-	println(s.to_lower().capitalize())
-	println(s.title())
+	println('Hello world')
+	println('Hello World')
 	lines := 'one\ntwo\nthree'.split_into_lines()
 	println(lines)
 	tabbed := 'a\tb\tc'
