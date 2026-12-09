@@ -337,3 +337,16 @@ def mark_string_search(tree, table):
                 and evidence.text(node.func.value)):
             node._api = ("__py2v__.string_search_index"
                          if node.func.attr in {"index", "rindex"} else "__py2v__.string_search")
+
+
+def mark_string_edits(tree, table):
+    if table is None or table.scopes[0].has_star_import:
+        return
+    nodes = list(ast.walk(tree))
+    evidence = StringSites(nodes, table)
+    methods = {"replace", "expandtabs", "ljust", "rjust"}
+    for node in nodes:
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                and node.func.attr in methods and not getattr(node, "_api", "")
+                and evidence.text(node.func.value)):
+            node._api = "__py2v__.string_edit"
