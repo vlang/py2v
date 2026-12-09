@@ -2709,6 +2709,8 @@ def _node_to_dict(node: ast.AST, mutable_vars: Set[str],
             result["api"] = node._api
         elif items := ctx.set_items(node):
             result["api"] = "__py2v__.set_of:" + items
+        if operation := getattr(node, "_stdlib_operation", ""):
+            result["api"] = operation
         if getattr(node, "_propagate", False):
             result["propagate"] = True
         callee = getattr(node, "_callee", None)
@@ -3743,6 +3745,87 @@ def _qualified_import(node: ast.AST, paths: Dict[int, str]) -> str:
         base = _qualified_import(node.value, paths)
         return base + "." + node.attr if base else ""
     return ""
+
+
+def _mark_math_operations(tree: ast.Module, table: Optional[symbols.SymbolTable]) -> None:
+    """Bind new math call lowerings to direct imports with no other writes."""
+    if table is None:
+        return
+    returns = {"ceil": "int", "trunc": "int", "fabs": "float", "isclose": "bool"}
+    imports: Dict[int, List[Tuple[str, Tuple[int, int]]]] = {}
+    for owner in [tree, *(n for n in ast.walk(tree) if isinstance(
+            n, (ast.FunctionDef, ast.AsyncFunctionDef)))]:
+        for stmt in owner.body:
+            if isinstance(stmt, ast.Import):
+                names = [(a, "math") for a in stmt.names if a.name == "math"]
+            elif isinstance(stmt, ast.ImportFrom) and stmt.module == "math" and not stmt.level:
+                names = [(a, "math." + a.name) for a in stmt.names if a.name in returns]
+            else:
+                continue
+            for alias, path in names:
+                if (binding := getattr(alias, "_binding", None)) is not None:
+                    imports.setdefault(binding, []).append((path, (stmt.lineno, stmt.col_offset)))
+    paths = {b: entries[0][0] for b, entries in imports.items()
+             if len(entries) == len(table.bindings[b].sites)
+             and all(path == entries[0][0] for path, _ in entries)}
+    # A module that escapes or whose attributes are written may supply a
+    # different function even though the import binding itself is stable.
+    receivers = {id(n.value) for n in ast.walk(tree)
+                 if isinstance(n, ast.Attribute) and isinstance(n.ctx, ast.Load)}
+    if any(isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)
+           and paths.get(getattr(n, "_binding", None)) == "math" and id(n) not in receivers
+           for n in ast.walk(tree)):
+        return
+    handlers = any(isinstance(n, (ast.Try, ast.TryStar)) for n in ast.walk(tree))
+    int_parameters = {binding for n in ast.walk(tree)
+                      if isinstance(n, ast.arg) and isinstance(n.annotation, ast.Name)
+                      and n.annotation.id == "int" and n.annotation._binding is None
+                      and (binding := getattr(n, "_binding", None)) is not None
+                      and not table.bindings[binding].rebound}
+
+    def safe_rounding(value: ast.expr) -> bool:
+        if (isinstance(value, ast.BinOp) and isinstance(value.op, ast.Div)
+                and isinstance(value.left, ast.Name) and value.left._binding in int_parameters
+                and isinstance(value.right, ast.Constant)
+                and type(value.right.value) in (int, float) and 2 <= value.right.value <= 2**63):
+            # Division of a native int by at least two stays in the int range
+            # after rounding even if binary64 rounds the input away from zero.
+            return True
+        literal = _literal_scalar(value)
+        return (literal is not None and type(literal.value) in (int, float)
+                and -2**63 <= literal.value < 2**63)
+
+    for call in (n for n in ast.walk(tree) if isinstance(n, ast.Call)):
+        member = _qualified_import(call.func, paths).removeprefix("math.")
+        if member not in returns:
+            continue
+        root = call.func.value if isinstance(call.func, ast.Attribute) else call.func
+        binding = root._binding
+        if min(pos for _, pos in imports[binding]) >= (root.lineno, root.col_offset):
+            continue
+        if (len(call.args) != (2 if member == "isclose" else 1)
+                or any(isinstance(a, ast.Starred) for a in call.args)):
+            continue
+        keys = [kw.arg for kw in call.keywords]
+        if keys and (member != "isclose" or len(set(keys)) != len(keys)
+                     or not set(keys) <= {"abs_tol", "rel_tol"}):
+            continue
+        # Qualified rounding already has an emitter. Preserve its existing
+        # behavior and apply the checked call to the missing from-import form.
+        if isinstance(call.func, ast.Attribute) and member in ("ceil", "trunc"):
+            continue
+        if handlers and member in ("ceil", "trunc") and not safe_rounding(call.args[0]):
+            call._stdlib_operation = "__py2v__.math_exception"
+            continue
+        if handlers and any(
+                (literal := _literal_scalar(kw.value)) is None
+                or type(literal.value) not in (int, float)
+                or not literal.value >= 0
+                for kw in call.keywords):
+            call._stdlib_operation = "__py2v__.math_exception"
+            continue
+        call._stdlib_operation = "__py2v__.math_" + member
+        call._api_returns = returns[member]
 
 
 def _select_target_definitions(tree, table, project) -> bool:
@@ -11468,6 +11551,7 @@ def process_file(file_path: str, project: Optional[ProjectFacts] = None) -> str:
     if selected or qualified or qualified_locals or returned:
         table = _resolve_bindings(tree)
     _mark_math_members(tree, table)
+    _mark_math_operations(tree, table)
     _unquote_annotations(tree, table)
     comparison_types = {"Any", "pyrt.Value", "int", "bool", "float", "str"} | {
         n.name for n in ast.walk(tree) if isinstance(n, ast.ClassDef)}

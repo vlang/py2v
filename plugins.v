@@ -2988,6 +2988,39 @@ fn dispatch_stdlib_const(attr_path string) string {
 	return ''
 }
 
+fn (mut t VTranspiler) visit_stdlib_math(node Call) string {
+	kind := node.api.all_after('__py2v__.')
+	if kind == 'math_exception' {
+		return t.unsupported_site('math_exception', 'math call can raise across a Python exception handler', '')
+	}
+	t.add_using('math')
+	mut operands := node.args.clone()
+	operands << node.keywords.map(it.value)
+	mut args := []string{cap: operands.len + 3}
+	for operand in operands {
+		mut value := t.visit_expr(operand)
+		if t.infer_expr_type(operand) == 'Py2vNumber' && kind in ['math_fabs', 'math_isclose'] {
+			t.runtime_helper('numeric_as_float')
+			value = '${as_receiver(value)}.as_float()'
+		}
+		args << value
+	}
+	if kind == 'math_fabs' {
+		return 'math.f64_from_bits(math.f64_bits(${args[0]}) & u64(0x7fff_ffff_ffff_ffff))'
+	}
+	if kind == 'math_isclose' {
+		absolute_first := node.keywords.len > 0 && (node.keywords[0].arg or { '' }) == 'abs_tol'
+		if node.keywords.len == 0 {
+			args << '1e-9'
+		}
+		if node.keywords.len < 2 {
+			args << if absolute_first { '1e-9' } else { '0.0' }
+		}
+		args << absolute_first.str()
+	}
+	return '${t.runtime_helper(kind)}(${args.join(', ')})'
+}
+
 // dispatch_stdlib_call rewrites a `module.func(args)` call for the Python
 // standard library modules py2v models inline.
 pub fn dispatch_stdlib_call(mut t VTranspiler, mod string, fname string, args []string) (string, bool) {
