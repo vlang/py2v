@@ -41,6 +41,7 @@ import symbols
 import list_refs
 import string_sites
 import static_string_values
+import string_list_display
 
 
 @dataclass
@@ -8725,7 +8726,7 @@ _RUNTIME_ERROR_HELPERS = ("__py2v__.checked_text_index", "__py2v__.native_list_i
                           "__py2v__.enum_lookup", "__py2v__.max_integer_key")
 _VALUE_ERROR_HELPERS = ("__py2v__.int_base", "__py2v__.int_text", "__py2v__.modular_pow")
 # Their ValueError is native only where caught, so they never decide the file's error mode.
-_STRING_VALUE_ERROR_HELPERS = ("__py2v__.string_search_index",)
+_STRING_VALUE_ERROR_HELPERS = ("__py2v__.string_search_index", "__py2v__.string_split")
 
 
 def _plan_error_propagation(tree: ast.Module, table: Optional[symbols.SymbolTable],
@@ -12084,6 +12085,7 @@ def process_file(file_path: str, project: Optional[ProjectFacts] = None) -> str:
     string_sites.fold_displayed_string_operations(tree, table)
     string_sites.mark_string_search(tree, table)
     string_sites.mark_string_edits(tree, table)
+    string_list_display.lower(tree, table, _runtime_call)
     string_sites.mark_string_character_methods(tree, table)
     _lower_literal_text(tree, table, closed_file=project is None)
     _expand_bool_calls(tree)

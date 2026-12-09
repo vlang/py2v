@@ -576,7 +576,9 @@ class Plan:
         # An opaque callee may keep or mutate an argument. Never pass a native descriptor
         # through such a boundary and assume the caller's original will stay unchanged.
         for call in self.bad_calls:
-            if getattr(call, '_api', ''):
+            # Native string edits can create ordinary V arrays, never ListRefs.
+            if getattr(call, '_api', '') not in ('', '__py2v__.string_edit', '__py2v__.string_split',
+                                                 '__py2v__.native_value_error_string_split'):
                 continue
             # Frontend-created pyrt calls have defined boundaries, not opaque escapes.
             if (isinstance(call.func, ast.Attribute)
@@ -832,7 +834,9 @@ class Plan:
         for call in self.bad_calls:
             if id(call) not in active:
                 continue
-            if getattr(call, '_api', ''):
+            # Native string edits can create ordinary V arrays, never ListRefs.
+            if getattr(call, '_api', '') not in ('', '__py2v__.string_edit', '__py2v__.string_split',
+                                                 '__py2v__.native_value_error_string_split'):
                 continue
             # Frontend-created pyrt calls have defined boundaries, not opaque escapes.
             if (isinstance(call.func, ast.Attribute)

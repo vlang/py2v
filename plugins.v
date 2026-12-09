@@ -520,6 +520,13 @@ fn visit_str(mut t VTranspiler, node Call, args []string) (string, bool) {
 
 // native_scalar_text converts V values whose default text differs from Python's.
 fn (mut t VTranspiler) native_scalar_text(expr Expr, code string) ?string {
+	if expr is Call && expr.api in ['__py2v__.string_edit', '__py2v__.string_split',
+		'__py2v__.native_value_error_string_split']
+		&& expr.func is Attribute
+		&& expr.func.attr in ['split', 'rsplit', 'splitlines'] {
+		t.add_using('pyrt')
+		return 'pyrt.str(pyrt.box(${code}))'
+	}
 	typ := t.infer_expr_type(expr)
 	if typ == 'bool' {
 		return '${t.runtime_helper('bool_text')}(${code})'
