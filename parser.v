@@ -1282,6 +1282,7 @@ fn parse_call(m map[string]json2.Any) Call {
 		isinstance_nominal:       (m['isinstance_nominal'] or { json2.Any('') }).str()
 		subject_class:            (m['subject_class'] or { json2.Any('') }).str()
 		api:                      (m['api'] or { json2.Any('') }).str()
+		callee_returns:           parse_optional_expr(m['callee_returns'] or { json2.Any(json2.Null{}) })
 		propagate:                (m['propagate'] or { json2.Any(false) }).bool()
 		guard:                    (m['guard'] or { json2.Any(0) }).int()
 		func:                     parse_expr(map_field(m, 'func')) or {

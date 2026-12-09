@@ -283,6 +283,8 @@ pub mut:
 	// api is the Python name of the runtime library entry this call resolved to
 	// (`datetime.datetime.now`), or empty.
 	api string
+	// callee_returns is the return annotation of the definition an unpacked call names.
+	callee_returns ?&Expr
 	// propagate: the call can fail and stands in straight-line code of a function that
 	// returns a result, so its error is passed on with `!`.
 	propagate bool
