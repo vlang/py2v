@@ -204,6 +204,12 @@ fn compare_fixture(fixture ExecutionCase) ExecutionResult {
 		'list_pop_index_uncaught' { 'IndexError: pop from empty list' }
 		'keyerror_uncaught' { "KeyError: 'zz'" }
 		'keyerror_uncaught_int' { 'KeyError: 5' }
+		'string_encode_strict_uncaught' {
+			"UnicodeEncodeError: 'ascii' codec can't encode character '\\xef' in position 2: ordinal not in range(128)"
+		}
+		'string_encode_strict_uncaught_range' {
+			"UnicodeEncodeError: 'latin-1' codec can't encode characters in position 1-2: ordinal not in range(256)"
+		}
 		'sys_exit' { 'OK' }
 		else { '' }
 	}

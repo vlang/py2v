@@ -1,7 +1,9 @@
 module main
 
+import pyrt
+
 fn shout(char_ string) string {
-	return char_.to_upper() + '!'
+	return pyrt.to_str(pyrt.invoke(pyrt.box(char_), 'upper')) + '!'
 }
 
 fn count_vowels(text string) int {

@@ -1,8 +1,8 @@
 module main
 
 import math
-import arrays
 import pyrt
+import arrays
 
 type Any = pyrt.Value
 
@@ -11,7 +11,7 @@ fn is_even(number int) bool {
 }
 
 fn shout(word string) string {
-	return word.to_upper() + '!'
+	return pyrt.to_str(pyrt.invoke(pyrt.box(word), 'upper')) + '!'
 }
 
 fn describe(flag bool) string {

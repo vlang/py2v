@@ -1,6 +1,7 @@
 module main
 
 import math
+import pyrt
 
 fn reverse_bits(py2v_number_in1 int) string {
 	mut number := py2v_number_in1
@@ -19,9 +20,7 @@ fn check_id(input_str string) string {
 	if !true {
 		return "Expected str as input, found <class 'str'>"
 	}
-	return py2v_bool_text1((input_str.len > 0 && input_str.bytes().all(fn (c u8) bool {
-		return c.is_digit()
-	})))
+	return py2v_bool_text1(pyrt.to_bool(pyrt.invoke(pyrt.box(input_str), 'isdigit')))
 }
 
 fn describe(count int, label string, flag bool) string {

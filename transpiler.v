@@ -1630,6 +1630,39 @@ fn (mut t VTranspiler) runtime_helper_declaration(kind string) string {
 		'string_replace', 'string_expandtabs' {
 			return string_edit_declaration(kind, name)
 		}
+		'string_is_space' {
+			"fn ${name}(text string) bool {\n\treturn text != '' && text.trim(${python_whitespace_cutset}) == ''\n}"
+		}
+		'string_encode_strict' {
+			'fn ${name}(text string, maximum int, codec string) []u8 {\n' + r"
+	chars := text.runes()
+	for i, ch in chars {
+		if int(ch) <= maximum {
+			continue
+		}
+		mut end := i + 1
+		for end < chars.len && int(chars[end]) > maximum {
+			end++
+		}
+		code := u32(ch)
+		shown := if code < 0x100 {
+			'\\x${code:02x}'
+		} else if code < 0x10000 {
+			'\\u${code:04x}'
+		} else {
+			'\\U${code:08x}'
+		}
+		where := if end == i + 1 {
+			'character \'${shown}\' in position ${i}'
+		} else {
+			'characters in position ${i}-${end - 1}'
+		}
+		eprintln('UnicodeEncodeError: \'${codec}\' codec can\'t encode ${where}: ordinal not in range(${maximum + 1})')
+		exit(1)
+	}
+	return chars.map(u8(it))
+}"
+		}
 		'string_search_range', 'string_search', 'string_search_index', 'string_affix',
 		'string_affix_any' {
 			t.string_search_declaration(kind, name)
@@ -11881,6 +11914,15 @@ fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type
 		}
 
 		// String methods
+		if node.api == '__py2v__.string_join_characters' {
+			return '${as_receiver(vargs[0])}.runes().map(it.str()).join(${obj})'
+		}
+		if node.api == '__py2v__.string_character_method' {
+			return t.visit_string_character_method(node, method, obj)
+		}
+		if node.api == '__py2v__.string_encode_exact' {
+			return t.visit_string_encode(node, obj, true)
+		}
 		if node.api == '__py2v__.string_edit' {
 			return t.visit_string_edit(node, method, obj, vargs)
 		}

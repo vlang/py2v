@@ -1,6 +1,7 @@
 """Syntax and declaration evidence for string operations lowered by py2v."""
 
 import ast
+import codecs
 from string import Formatter
 
 
@@ -78,6 +79,20 @@ class StringSites:
             if len(values) == 1:
                 return self.owner(values[0], visiting | {key})
         return None
+
+    def ascii_text(self, node, visiting=frozenset()):
+        if isinstance(node, ast.Constant):
+            return type(node.value) is str and node.value.isascii()
+        if isinstance(node, ast.Name):
+            key = binding(node)
+            values = self.assignments.get(key, ())
+            return (key not in visiting and bool(values) and self.stable.get(key) == len(values)
+                    and all(self.ascii_text(value, visiting | {key}) for value in values))
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            return self.ascii_text(node.left, visiting) and self.ascii_text(node.right, visiting)
+        if isinstance(node, ast.IfExp):
+            return self.ascii_text(node.body, visiting) and self.ascii_text(node.orelse, visiting)
+        return False
 
     def text(self, node, visiting=frozenset()):
         if isinstance(node, ast.Constant):
@@ -472,3 +487,72 @@ def mark_string_edits(tree, table):
                 and node.func.attr in methods and not getattr(node, "_api", "")
                 and evidence.text(node.func.value)):
             node._api = "__py2v__.string_edit"
+
+
+def mark_string_encode(node, exits):
+    """Choose how `text.encode(...)` is lowered. Master writes `text.bytes()` for every call, which is
+    right whenever the codec leaves that text's bytes as UTF-8 does (any codec on some text, UTF-8 on
+    all), so a call keeps it unless it is an exact translation: ASCII or Latin-1 under any spelling
+    Python accepts, with `ignore`, `replace`, or `strict` where nothing can catch the stop."""
+    names = ("encoding", "errors")
+    if len(node.args) > 2 or any(isinstance(arg, ast.Starred) for arg in node.args):
+        return
+    slots = list(zip(names, node.args)) + [(keyword.arg, keyword.value) for keyword in node.keywords]
+    values = {}
+    for slot, value in slots:
+        if slot not in names or slot in values or not (isinstance(value, ast.Constant)
+                                                       and type(value.value) is str):
+            return
+        values[slot] = value
+    encoding = values.get("encoding")
+    handler = values["errors"].value if "errors" in values else "strict"
+    try:
+        codec = codecs.lookup(encoding.value).name if encoding else "utf-8"
+    except (LookupError, ValueError):
+        return
+    spelling = {"ascii": "ascii", "iso8859-1": "latin-1"}.get(codec)
+    if spelling is None:
+        return
+    encoding.value = spelling
+    if handler in ("ignore", "replace"):
+        node._api = "__py2v__.string_character_method"
+    elif handler == "strict" and exits:
+        node._api = "__py2v__.string_encode_exact"
+
+
+def mark_string_character_methods(tree, table):
+    if table is None or table.scopes[0].has_star_import:
+        return
+    nodes = list(ast.walk(tree))
+    evidence = StringSites(nodes, table)
+    # where nothing can catch it or see the program end, a strict encoding may stop with CPython's
+    # UnicodeEncodeError line
+    catching = (ast.Try, ast.With, ast.AsyncWith) + ((ast.TryStar,) if hasattr(ast, "TryStar") else ())
+    watched = any((isinstance(node, ast.Import) and any(alias.name == "atexit" for alias in node.names))
+                  or (isinstance(node, ast.ImportFrom) and node.module == "atexit")
+                  or (isinstance(node, ast.Attribute) and node.attr == "excepthook")
+                  for node in nodes)
+    exits = not watched and not any(isinstance(node, catching) for node in nodes)
+    for node in nodes:
+        if (not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute)
+                or getattr(node, "_api", "") or not evidence.text(node.func.value)):
+            continue
+        name = node.func.attr
+        if name == "encode":
+            mark_string_encode(node, exits)
+            continue
+        if (not node.args and not node.keywords and name in
+                {"capitalize", "upper", "isalnum", "isalpha", "isdigit", "islower", "isupper"}
+                and evidence.ascii_text(node.func.value)):
+            if name == "capitalize":
+                value = node.func.value
+                lower = ast.copy_location(ast.Attribute(value=value, attr="lower", ctx=ast.Load()), value)
+                node.func.value = ast.copy_location(ast.Call(func=lower, args=[], keywords=[]), value)
+            continue
+        if (name == "join" and len(node.args) == 1 and not node.keywords
+                and evidence.text(node.args[0])
+                and (isinstance(node.args[0], ast.Constant) or isinstance(node.func.value, ast.Constant))):
+            node._api = "__py2v__.string_join_characters"
+        elif name in {"capitalize", "upper", "isalnum", "isalpha", "isdigit", "islower",
+                      "isupper", "isspace"}:
+            node._api = "__py2v__.string_character_method"

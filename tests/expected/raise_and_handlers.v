@@ -1,5 +1,7 @@
 module main
 
+import pyrt
+
 pub struct ConfigError {
 }
 
@@ -143,7 +145,7 @@ fn read_py(key string) !string {
 	if key == 'bad' {
 		return IError(Py2vErrorConfigError{ data: Py2vErrorData{ args: Py2vErrorArgs{ values: [Py2vErrorArg('bad key')] } } })
 	}
-	return key.to_upper()
+	return pyrt.to_str(pyrt.invoke(pyrt.box(key), 'upper'))
 }
 
 fn safe_py(n int) !int {

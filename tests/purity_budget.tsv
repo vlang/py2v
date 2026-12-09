@@ -17,6 +17,7 @@ builtin_exit.v	23
 builtin_frozenset.v	34
 builtin_frozenset_mutable_member.v	6
 builtin_name_escape.v	4
+char_name.v	1
 class_text_record.v	2
 class_text_repr_call.v	1
 class_text_tuple_return.v	2
@@ -61,7 +62,7 @@ dyn_attr_review_floordiv.v	3
 dyn_attr_review_format_spec.v	2
 dyn_attr_review_str_shadow.v	2
 dyn_sink_key.v	10
-dyn_sink_param.v	10
+dyn_sink_param.v	11
 dyn_sink_tuple_dict_value.v	5
 dyn_sink_tuple_equality.v	3
 dyn_sink_tuple_list_copy.v	3
@@ -247,6 +248,7 @@ pkg_type_only/model/frozen.v	2
 print_fidelity_inline_results.v	6
 print_fidelity_shared_tuple.v	10
 quoted_annotation_subscript.v	1
+raise_and_handlers.v	1
 re_module.v	8
 re_runtime.v	6
 review_divmod_negative_float.v	5
@@ -265,7 +267,9 @@ sqlite_runtime.v	6
 sqlite_untyped_handles.v	6
 std_decl_argv_error_text.v	1
 std_decl_argv_int.v	1
+std_decl_type_name.v	1
 stdlib_hashlib_import.v	1
+string_character_methods.v	7
 string_index_list_index_handler.v	6
 string_tuple_text.v	3
 subparser_nonargparse.v	5
