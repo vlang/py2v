@@ -2729,6 +2729,8 @@ def _node_to_dict(node: ast.AST, mutable_vars: Set[str],
         result["value"] = _node_to_dict(node.value, mutable_vars, redefined, ctx)
         result["conversion"] = node.conversion
         result["format_spec"] = _node_to_dict(node.format_spec, mutable_vars, redefined, ctx) if node.format_spec else None
+        if nested_format := getattr(node, "_nested_format", ""):
+            result["nested_format"] = nested_format
 
     elif isinstance(node, ast.JoinedStr):
         result["values"] = [_node_to_dict(v, mutable_vars, redefined, ctx) for v in node.values]
@@ -3826,6 +3828,55 @@ def _mark_math_operations(tree: ast.Module, table: Optional[symbols.SymbolTable]
             continue
         call._stdlib_operation = "__py2v__.math_" + member
         call._api_returns = returns[member]
+
+
+def _mark_numeric_methods(tree: ast.Module) -> None:
+    """Leave callable names declared by the program on normal method dispatch."""
+    methods = {"bit_length": "int", "is_integer": "bool"}
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            methods.pop(node.name, None)
+        elif isinstance(node, (ast.Name, ast.Attribute)) and isinstance(node.ctx, (ast.Store, ast.Del)):
+            methods.pop(node.id if isinstance(node, ast.Name) else node.attr, None)
+    for node in ast.walk(tree):
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                and not node.args and not node.keywords and node.func.attr in methods):
+            node._stdlib_operation = "__py2v__." + node.func.attr
+            node._api_returns = methods[node.func.attr]
+
+
+def _guard_nested_format_errors(tree: ast.Module) -> None:
+    """A dynamic size may be invalid, and its error must not escape a handler."""
+    if not any(isinstance(node, (ast.Try, ast.TryStar)) for node in ast.walk(tree)):
+        return
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FormattedValue) and isinstance(node.format_spec, ast.JoinedStr):
+            if any(
+                isinstance(field, ast.FormattedValue)
+                and not (isinstance(field.value, ast.Constant)
+                         and type(field.value.value) is int and 0 <= field.value.value < 2**63)
+                for field in node.format_spec.values
+            ):
+                node._nested_format = "reject"
+
+
+def _preserve_untranslated_format_fields(tree: ast.Module) -> None:
+    """Keep previous emission when a nested size references an unavailable import."""
+    fields = [node for node in ast.walk(tree) if isinstance(node, ast.FormattedValue)
+              and isinstance(node.format_spec, ast.JoinedStr)
+              and any(isinstance(part, ast.FormattedValue)
+                      and getattr(part.value, "_api", "") == "__pyrt__.untranslated_import"
+                      for part in node.format_spec.values)]
+    # A newly supported operation may enable this file to build. Keep the
+    # refusal in that case so its formatting cannot silently lose the field.
+    if fields and not any(
+        getattr(node, "_stdlib_operation", "") or isinstance(node, ast.Raise)
+        or isinstance(node, ast.Import) and any(alias.name == "hashlib" for alias in node.names)
+        or isinstance(node, ast.ImportFrom) and node.module == "hashlib"
+        for node in ast.walk(tree)
+    ):
+        for field in fields:
+            field._nested_format = "legacy"
 
 
 def _select_target_definitions(tree, table, project) -> bool:
@@ -11552,6 +11603,9 @@ def process_file(file_path: str, project: Optional[ProjectFacts] = None) -> str:
         table = _resolve_bindings(tree)
     _mark_math_members(tree, table)
     _mark_math_operations(tree, table)
+    if project is None:
+        _mark_numeric_methods(tree)
+    _guard_nested_format_errors(tree)
     _unquote_annotations(tree, table)
     comparison_types = {"Any", "pyrt.Value", "int", "bool", "float", "str"} | {
         n.name for n in ast.walk(tree) if isinstance(n, ast.ClassDef)}
@@ -11630,6 +11684,7 @@ def process_file(file_path: str, project: Optional[ProjectFacts] = None) -> str:
             references = list_refs.plan(tree, table, facts, closed_file=project is None)
             # Dynamic lowering adds lifted lists to its input set. Start each retry fresh.
             _lower_dynamic_values(tree, table, facts, any_lists.copy())
+            _preserve_untranslated_format_fields(tree)
             _box_mixed_displays(tree, table, facts)
             _parameterize_bare_containers(tree, table, facts)
             _mark_module_constants(tree, table, package=project is not None)
