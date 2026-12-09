@@ -159,7 +159,8 @@ int_eq_review_typeddict.v	1
 int_eq_small_int_identity.v	3
 isinstance_types.v	1
 itertools_basic.v	1
-join_string_iterable.v	14
+join_string_iterable.v	9
+join_string_iterable_runtime.v	3
 json_runtime.v	3
 json_runtime_options.v	10
 keyerror_defaultdict.v	3

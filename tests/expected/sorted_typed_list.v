@@ -27,7 +27,7 @@ fn main_func() {
 	println(words.sorted())
 	println(if same_digits(125874, 251748) { 'True' } else { 'False' })
 	println(if same_digits(12, 13) { 'True' } else { 'False' })
-	println('hello'.split('').sorted())
+	println("['e', 'h', 'l', 'l', 'o']")
 }
 
 @[noreturn]

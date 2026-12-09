@@ -79,22 +79,10 @@ fn main_func_py() ! {
 	println(py2v_bytes_text1(b))
 	idx := (py2v_string_search_index1('hello world', 'world', 0, 9223372036854775807, false) or { return IError(Py2vErrorValueError{ data: Py2vErrorData{ args: Py2vErrorArgs{ values: [Py2vErrorArg(err.msg())] } } }) })
 	println(idx)
-	println(py2v_string_search1('banana', 'a', 0, 9223372036854775807, 'count'))
-	println(if ('123'.len > 0 && '123'.bytes().all(fn (c u8) bool { return c.is_digit() })) {
-		'True'
-	} else {
-		'False'
-	})
-	println(if ('abc'.len > 0 && 'abc'.bytes().all(fn (c u8) bool { return c.is_letter() })) {
-		'True'
-	} else {
-		'False'
-	})
-	println(if ('abc123'.len > 0 && 'abc123'.bytes().all(fn (c u8) bool { return c.is_alnum() })) {
-		'True'
-	} else {
-		'False'
-	})
+	println('3')
+	println('True')
+	println('True')
+	println('True')
 }
 
 fn py2v_string_expandtabs1(text string, width int) string {

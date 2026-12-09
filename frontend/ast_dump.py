@@ -12079,6 +12079,7 @@ def process_file(file_path: str, project: Optional[ProjectFacts] = None) -> str:
     _erase_typing_casts(tree, table)
     string_sites.refuse_string_identity(tree, table)
     string_sites.lower_string_conversions(tree, table)
+    string_sites.fold_displayed_string_operations(tree, table)
     string_sites.mark_string_search(tree, table)
     string_sites.mark_string_edits(tree, table)
     _lower_literal_text(tree, table, closed_file=project is None)
