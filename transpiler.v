@@ -38,6 +38,7 @@ mut:
 	module_scalar_defaults map[string]int
 	module_dicts           map[string]Expr // a constant dict's display or annotation
 	module_functions       map[string]bool
+	hashlib_import_collision bool
 	default_import_names   map[string]bool
 	call_before_def        map[string]bool
 	func_return_types      map[string]string
@@ -519,6 +520,7 @@ pub fn (mut t VTranspiler) visit_module(node Module) string {
 	t.binds_native_error = false
 	t.reports_native_error = false
 	collect_module_info(node, mut bindings, mut calls, mut t.native_exceptions, false)
+	t.hashlib_import_collision = bindings['hashlib'] > bindings[':import_hashlib:']
 	t.default_import_names = imported_default_names(node, bindings)
 	t.prepare_local_default_names(node)
 	mut signatures := map[string]FunctionDef{}
@@ -9234,7 +9236,8 @@ fn (mut t VTranspiler) map_python_import(py_module string) string {
 	}
 	// A module the runtime library provides under the same V name: its calls import
 	// `pyrt.<name>` themselves, and V refuses two imports with one name.
-	if top in runtime_library_modules && v_mod.all_after_last('.') == top {
+	if top in runtime_library_modules && v_mod.all_after_last('.') == top
+		&& (top != 'hashlib' || top in t.module_functions || t.hashlib_import_collision) {
 		return ''
 	}
 	if v_mod.starts_with('!') {
@@ -10721,7 +10724,9 @@ fn collect_module_info[T](node T, mut names map[string]int, mut calls []BindingC
 	} $else $if T is FunctionDef || T is AsyncFunctionDef || T is ClassDef {
 		names[node.name]++
 	} $else $if T is Alias {
-		names[node.asname or { node.name.all_before('.') }]++
+		name := node.asname or { node.name.all_before('.') }
+		names[name]++
+		if name == 'hashlib' { names[':import_hashlib:']++ }
 	} $else $if T is ExceptHandler || T is MatchAs || T is MatchStar {
 		if name := node.name { names[name]++ }
 	} $else $if T is MatchMapping {

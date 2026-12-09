@@ -1,8 +1,7 @@
 module main
 
-import crypto
-import os
 import pyrt.hashlib
+import os
 import pyrt.subprocess
 import pyrt.base64
 import pyrt.uuid

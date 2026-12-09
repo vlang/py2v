@@ -622,7 +622,7 @@ pub const python_to_v_import = {
 	'datetime':    '' // imported on use, from the runtime's manifest
 	'enum':        ''
 	'functools':   'arrays'
-	'hashlib':     'crypto'
+	'hashlib':     'pyrt.hashlib'
 	'http':        '!// import http: use V net.http'
 	'io':          'os'
 	'itertools':   'arrays'
