@@ -84,6 +84,27 @@ class AnalysisContext:
         return {"int": "int", "float": "float", "str": "string", "bool": "bool",
                 "bytes": "bytes"}.get(kind, "")
 
+    def set_items(self, node: ast.Call) -> str:
+        """`int` or `float` for a builtin `set(x)` whose items are all known to be that one
+        type. Python prints `1`, `1.0` and `True` each in its own way, so only such a set can
+        be sorted as one V array."""
+        if (self.facts is None or not isinstance(node.func, ast.Name) or node.func.id != "set"
+                or getattr(node.func, "_binding", None) is not None
+                or len(node.args) != 1 or node.keywords):
+            return ""
+
+        def items(type_id: Optional[int]) -> str:
+            entry = self.facts.types[type_id] if type_id is not None else {}
+            elem = entry.get("elem") if entry.get("k") == "set" else None
+            return self.facts.types[elem]["k"] if isinstance(elem, int) else ""
+
+        inferred = items(getattr(node, "_type", None))
+        assumed = items(getattr(node, "_assumed", None)) or inferred
+        if assumed == "int":
+            return "int"
+        # a float annotation also admits an int, so a float needs the evidence of every value
+        return "float" if assumed == inferred == "float" else ""
+
     def _holds_declared_float(self, node: ast.AST) -> bool:
         for part in ast.walk(node):
             binding_id = getattr(part, "_binding", None) if isinstance(part, ast.Name) else None
@@ -2686,6 +2707,8 @@ def _node_to_dict(node: ast.AST, mutable_vars: Set[str],
             result["isinstance_nominal"] = nominal
         if getattr(node, "_api", ""):
             result["api"] = node._api
+        elif items := ctx.set_items(node):
+            result["api"] = "__py2v__.set_of:" + items
         if getattr(node, "_propagate", False):
             result["propagate"] = True
         callee = getattr(node, "_callee", None)
@@ -10293,6 +10316,37 @@ def _loop_comprehensions(tree: ast.Module, facts: Optional[infer.TypeFacts]) -> 
     if facts is None:
         return
     counter = [0]
+    reserved_names = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
+    reserved_names.update(n.arg for n in ast.walk(tree) if isinstance(n, ast.arg))
+    reserved_names.update(n.name for n in ast.walk(tree)
+                          if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)))
+    # A module assignment to sorted() hides the builtin inside functions too.
+    sorted_shadowed_by_assignment = any(
+        isinstance(stmt, (ast.Assign, ast.AnnAssign))
+        and any(isinstance(t, ast.Name) and t.id == "sorted"
+                for target in (stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target])
+                for t in ast.walk(target))
+        for stmt in tree.body)
+    if sorted_shadowed_by_assignment:
+        for call in ast.walk(tree):
+            if (isinstance(call, ast.Call) and isinstance(call.func, ast.Name)
+                    and call.func.id == "sorted" and len(call.args) == 1
+                    and not call.keywords
+                    and isinstance(call.args[0], ast.Call)
+                    and isinstance(call.args[0].func, ast.Name)
+                    and call.args[0].func.id == "set"):
+                call._api = "__py2v__.unsupported_shadowed_sorted"
+    # a set comprehension is lowered through the builtin `set`, so no binding may hide it
+    set_hidden = any(
+        isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and n.name == "set"
+        or isinstance(n, ast.arg) and n.arg == "set"
+        or isinstance(n, ast.Name) and n.id == "set" and not isinstance(n.ctx, ast.Load)
+        or isinstance(n, (ast.Import, ast.ImportFrom)) and any(
+            (a.asname or a.name).split(".")[0] == "set" or a.name == "*" for a in n.names)
+        or isinstance(n, ast.ExceptHandler) and n.name == "set"
+        for n in ast.walk(tree))
+    # the builtins that read a set's items without showing their order or the set's text
+    item_readers = ("sorted", "len", "sum", "min", "max", "any", "all")
 
     def spelled(node: ast.AST) -> Optional[str]:
         type_id = getattr(node, "_assumed", None)
@@ -10300,11 +10354,51 @@ def _loop_comprehensions(tree: ast.Module, facts: Optional[infer.TypeFacts]) -> 
             type_id = getattr(node, "_type", None)
         return _annotation_for_type(facts.types, type_id) if type_id is not None else None
 
+    def items_only(user: ast.AST, part: ast.AST) -> bool:
+        """Whether `user` reads only the items of the set `part`. A lowered set is a V array,
+        whose order and text are not the set's, so it may stand for the set only here."""
+        if isinstance(user, ast.Call):
+            return (isinstance(user.func, ast.Name) and user.func.id in item_readers
+                    and getattr(user.func, "_binding", None) is None
+                    and len(user.args) == 1 and user.args[0] is part and not user.keywords)
+        return (isinstance(user, ast.Compare) and len(user.ops) == 1
+                and isinstance(user.ops[0], (ast.In, ast.NotIn)) and user.comparators[0] is part)
+
+    def mark_item_sets(fn: ast.FunctionDef, given: List[ast.stmt], taken: Dict[str, int]) -> None:
+        """Mark the set comprehensions of `fn` that may be lowered: the only argument of one
+        of `item_readers`, the right side of `in`, or the value of a local name that is
+        assigned once and read nowhere else."""
+        uses = [(user, part) for user in ast.walk(fn) for part in ast.iter_child_nodes(user)]
+        shown = {part.id for user, part in uses if isinstance(part, ast.Name)
+                 and isinstance(part.ctx, ast.Load) and not items_only(user, part)}
+        for user, part in uses:
+            if isinstance(part, ast.SetComp) and items_only(user, part):
+                part._items_only = True
+        for stmt in given:
+            targets = stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target]
+            if (len(targets) == 1 and isinstance(targets[0], ast.Name)
+                    and taken.get(targets[0].id) == 1 and targets[0].id not in shown):
+                stmt.value._items_only = True
+
     def wanted(node: ast.AST, allow_walrus: bool = False) -> bool:
-        if not isinstance(node, (ast.ListComp, ast.GeneratorExp, ast.DictComp)):
+        if not isinstance(node, (ast.ListComp, ast.GeneratorExp, ast.DictComp, ast.SetComp)):
             return False
         if any(g.is_async for g in node.generators):
             return False
+        item = spelled(node.elt) if isinstance(node, ast.SetComp) else None
+        # a V array tells its items apart by value, as a set does for these scalars
+        if isinstance(node, ast.SetComp) and (
+                set_hidden or not getattr(node, "_items_only", False)
+                or item not in ("int", "float", "str", "bool")):
+            return False
+        if item in ("int", "float"):
+            # V declares what the annotations say, and a float annotation also admits an int,
+            # which an array of f64 would print as a float: the loop is written only where
+            # the items are of the declared type, and are floats on the evidence of every value
+            kinds = [facts.types[type_id]["k"] if type_id is not None else None for type_id in
+                     (getattr(node.elt, mark, None) for mark in ("_represented", "_type"))]
+            if kinds[0] not in (None, item) or item == "float" and kinds[1] != "float":
+                return False
         unpacks = any(isinstance(g.target, (ast.Tuple, ast.List)) for g in node.generators)
         if not unpacks and len(node.generators) == 1 and not allow_walrus:
             return False
@@ -10428,6 +10522,20 @@ def _loop_comprehensions(tree: ast.Module, facts: Optional[infer.TypeFacts]) -> 
             parts = [node.value]
         elif isinstance(node, (ast.Tuple, ast.List, ast.Set)):
             parts = list(node.elts)
+        elif isinstance(node, ast.Dict) and any(wanted(n) for n in ast.walk(node)
+                                                 if isinstance(n, ast.SetComp)):
+            for key, value in zip(node.keys, node.values):
+                if key is not None:
+                    parts.append(key)
+                parts.append(value)
+        elif isinstance(node, ast.JoinedStr) and any(wanted(n) for n in ast.walk(node)
+                                                 if isinstance(n, ast.SetComp)):
+            parts = list(node.values)
+        elif isinstance(node, ast.FormattedValue) and any(wanted(n) for n in ast.walk(node)
+                                                 if isinstance(n, ast.SetComp)):
+            parts = [node.value]
+            if node.format_spec is not None:
+                parts.append(node.format_spec)
         elif isinstance(node, ast.BoolOp):
             find(node.values[0], found)
             return False
@@ -10533,6 +10641,19 @@ def _loop_comprehensions(tree: ast.Module, facts: Optional[infer.TypeFacts]) -> 
                         setattr(name, mark, getattr(node, mark))
                 if isinstance(node, (ast.ListComp, ast.GeneratorExp)) and spelled(node.elt) == "float":
                     name._runtime_annotation = "py2v_float_comprehension"
+                if isinstance(node, ast.SetComp):
+                    # the loop collected a list; a set comprehension is its distinct items
+                    call = ast.copy_location(ast.Call(func=ast.Name(id="set", ctx=ast.Load()),
+                                                      args=[name], keywords=[]), node)
+                    for mark in ("_type", "_assumed"):
+                        if hasattr(node, mark):
+                            setattr(call, mark, getattr(node, mark))
+                    # A V float array cannot distinguish two fresh NaN objects from
+                    # repeated references to one NaN object, as Python sets can.
+                    if spelled(node.elt) == "float" and not isinstance(
+                            node.elt, (ast.BinOp, ast.Constant)):
+                        call._api = "__py2v__.unsupported_float_set_identity"
+                    return call
                 return name
             return self.generic_visit(node)
 
@@ -10563,6 +10684,7 @@ def _loop_comprehensions(tree: ast.Module, facts: Optional[infer.TypeFacts]) -> 
                 continue
             if (isinstance(stmt, ast.Assign) and len(stmt.targets) == 1
                     and isinstance(stmt.targets[0], ast.Name) and found == [stmt.value]
+                    and not isinstance(stmt.value, ast.SetComp)
                     and taken.get(stmt.targets[0].id) == 1
                     and not any(isinstance(n, ast.Name) and n.id == stmt.targets[0].id
                                 for n in ast.walk(stmt.value))):
@@ -10575,8 +10697,37 @@ def _loop_comprehensions(tree: ast.Module, facts: Optional[infer.TypeFacts]) -> 
             before: List[ast.stmt] = []
             for comp in found:
                 counter[0] += 1
-                names[id(comp)] = f"py2v_{'first' if isinstance(comp, ast.Call) else 'comp'}{counter[0]}"
-                before += loop(comp, names[id(comp)])
+                name = f"py2v_{'first' if isinstance(comp, ast.Call) else 'comp'}{counter[0]}"
+                if isinstance(comp, ast.SetComp):
+                    while name in reserved_names:
+                        counter[0] += 1
+                        name = f"py2v_comp{counter[0]}"
+                names[id(comp)] = name
+                reserved_names.add(name)
+                for user in ast.walk(stmt):
+                    if (isinstance(comp, ast.SetComp) and isinstance(user, ast.Compare)
+                            and len(user.ops) == 1
+                            and isinstance(user.ops[0], (ast.In, ast.NotIn))
+                            and user.comparators[0] is comp
+                            and not isinstance(user.left, ast.Constant)):
+                        original_left = user.left
+                        counter[0] += 1
+                        left_name = f"py2v_left{counter[0]}"
+                        while left_name in reserved_names:
+                            counter[0] += 1
+                            left_name = f"py2v_left{counter[0]}"
+                        reserved_names.add(left_name)
+                        saved = ast.copy_location(ast.Assign(
+                            targets=[ast.Name(id=left_name, ctx=ast.Store())],
+                            value=original_left), original_left)
+                        for part in ast.walk(saved):
+                            if not hasattr(part, "lineno"):
+                                ast.copy_location(part, original_left)
+                        before.append(saved)
+                        user.left = ast.copy_location(ast.Name(
+                            id=left_name, ctx=ast.Load()), original_left)
+                        break
+                before += loop(comp, name)
             for field, value in ast.iter_fields(stmt):
                 if isinstance(value, ast.expr):
                     setattr(stmt, field, Replace(names).visit(value))
@@ -10588,6 +10739,7 @@ def _loop_comprehensions(tree: ast.Module, facts: Optional[infer.TypeFacts]) -> 
             continue
         # every name the function itself binds: a loop name equal to one would change it
         taken = {a.arg: 1 for a in ast.walk(fn.args) if isinstance(a, ast.arg)}
+        given: List[ast.stmt] = []
         pending = list(fn.body)
         while pending:
             node = pending.pop()
@@ -10601,7 +10753,11 @@ def _loop_comprehensions(tree: ast.Module, facts: Optional[infer.TypeFacts]) -> 
             elif isinstance(node, (ast.Global, ast.Nonlocal)):
                 for name in node.names:
                     taken[name] = taken.get(name, 0) + 2
+            elif (isinstance(node, (ast.Assign, ast.AnnAssign))
+                  and isinstance(node.value, ast.SetComp)):
+                given.append(node)
             pending.extend(ast.iter_child_nodes(node))
+        mark_item_sets(fn, given, taken)
         rewrite(fn.body, taken)
 
 

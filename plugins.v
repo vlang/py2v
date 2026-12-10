@@ -239,6 +239,10 @@ fn visit_print(mut t VTranspiler, node Call, args []string) (string, bool) {
 
 		// Use infer_expr_type for more complex expressions
 		inferred := t.infer_expr_type(arg)
+		if arg_str.ends_with('.sorted()') && is_sorted_set_call(arg) {
+			parts << "'\${" + arg_str + "}'"
+			continue
+		}
 		if inferred == 'string' {
 			parts << arg_str
 			continue
@@ -289,6 +293,13 @@ fn visit_print(mut t VTranspiler, node Call, args []string) (string, bool) {
 			&& arg_str.contains('pyrt.new_tuple(') {
 			t.add_using('pyrt')
 			parts << 'pyrt.str(pyrt.box(${arg_str}))'
+			continue
+		}
+		// Avoid boxing native set results into a dynamic dictionary printer.
+		// The native dictionary already retains the concrete array element type.
+		if arg is Dict && arg_str.contains('py2v_distinct') && 'set' !in t.module_functions
+			&& !t.is_bound_in_scope('set') && arg.values.any(is_sorted_set_call(it)) {
+			parts << arg_str
 			continue
 		}
 		// Native maps with runtime values need Python's recursive representation.
@@ -498,6 +509,9 @@ fn visit_str(mut t VTranspiler, node Call, args []string) (string, bool) {
 	if arg.len > 1 && arg[0] in [`'`, `"`] && arg[arg.len - 1] == arg[0] {
 		return arg, true
 	}
+	if arg.ends_with('.sorted()') && is_sorted_set_call(node.args[0]) {
+		return "'\${" + arg + "}'", true
+	}
 	if arg.len > 0 && is_simple_identifier(arg) {
 		return '${arg}.str()', true
 	}
@@ -541,6 +555,15 @@ fn (mut t VTranspiler) is_any_field(expr Expr) bool {
 		if field := t.class_field_types[owner][expr.attr] {
 			return field[1] == 'Any'
 		}
+	}
+	return false
+}
+
+// is_sorted_set_call reports the call shape `sorted(set(x))`.
+fn is_sorted_set_call(e Expr) bool {
+	if e is Call && e.func is Name && e.func.id == 'sorted' && e.args.len == 1 {
+		inner := e.args[0]
+		return inner is Call && inner.func is Name && inner.func.id == 'set'
 	}
 	return false
 }
@@ -2371,6 +2394,9 @@ fn dispatch_builtin_impl(mut t VTranspiler, fname string, node Call, args []stri
 			return DispatchResult{code, handled, using}
 		}
 		'sorted' {
+			if 'sorted' in t.module_functions || t.is_bound_in_scope('sorted') {
+				return DispatchResult{'${t.visit_expr(node.func)}(${args.join(', ')})', true, ''}
+			}
 			// A list of known scalar element type, or a str, sorts with V's own
 			// `.sorted()`, which keeps the element type; the fallback below is `[]Any`.
 			if node.args.len == 1 && node.keywords.len == 0 {
@@ -2380,11 +2406,31 @@ fn dispatch_builtin_impl(mut t VTranspiler, fname string, node Call, args []stri
 					arg_type = get_v_annotation(node.args[0])
 				}
 				first := node.args[0]
+				if arg_type == '' && first is Call && first.func is Name && first.func.id == 'set'
+					&& 'set' !in t.module_functions && !t.is_bound_in_scope('set')
+					&& first.args.len == 1 && first.keywords.len == 0 {
+					// the distinct items of a native array keep its element type
+					arg_type = t.infer_expr_type(first.args[0])
+					// Python prints 1, 1.0 and True each in its own way, and a V array holds one
+					// type: it stands for the set only where the frontend proved that same type.
+					proven := first.api.all_after('__py2v__.set_of:')
+					if (arg_type in ['[]int', '[]i64'] && proven != 'int')
+						|| (arg_type == '[]f64' && proven != 'float') {
+						return DispatchResult{t.unsupported_site('sorted_mixed_numeric_set',
+							'a set that may hold int beside float or bool keeps the Python type of each item', ''), true, ''}
+					}
+				}
 				if arg_type == '' && first is GeneratorExp {
 					// a generator of strings is emitted as an array of strings
 					if get_v_annotation(first.elt) == 'string' {
 						arg_type = '[]string'
 					}
+				}
+				if arg_type == '[]bool' && first is Call && first.func is Name
+					&& first.func.id == 'set' && 'set' !in t.module_functions
+					&& !t.is_bound_in_scope('set') {
+					// V prints a []bool as [false, true] wherever it reaches text: refuse the form.
+					return DispatchResult{t.unsupported_site('sorted_bool_set', 'a sorted set of bools prints in V spelling', ''), true, ''}
 				}
 				if arg_type in ['[]int', '[]i64', '[]f64', '[]string'] {
 					return DispatchResult{'${as_receiver(args[0])}.sorted()', true, ''}

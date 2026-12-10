@@ -34,14 +34,13 @@ fn show(data map[string]Any, prefix string, skip string, enabled bool) {
 		})(data)
 	}
 	println(records.join(','))
-	keys := py2v_distinct1((fn [skip, prefix] (py2v_comp_map11 map[string]Any) []string {
-		mut py2v_comp_result12 := []string{}
-		for py2v_comp_key13, py2v_comp_value14 in py2v_comp_map11 {
-			if !(py2v_comp_key13 != skip) { continue }
-			py2v_comp_result12 << prefix + py2v_comp_key13
+	mut py2v_comp1 := []string{}
+	for key, value in data {
+		if key != skip {
+			py2v_comp1 << prefix + key
 		}
-		return py2v_comp_result12
-	})(data))
+	}
+	keys := py2v_distinct1(py2v_comp1)
 	println(if ('seen-a' in keys) { 'True' } else { 'False' })
 	println(if ('seen-drop' in keys) { 'True' } else { 'False' })
 }

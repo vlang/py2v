@@ -10960,6 +10960,14 @@ fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type
 	if original.api == '__py2v__.unsupported_set_iteration' {
 		return t.unsupported_site('set_iteration', 'native set iteration cannot preserve CPython order', '')
 	}
+	if original.api == '__py2v__.unsupported_shadowed_sorted' {
+		return t.unsupported_site('shadowed_sorted',
+			'a program binding named sorted must not be treated as the builtin', '')
+	}
+	if original.api == '__py2v__.unsupported_float_set_identity' {
+		return t.unsupported_site('float_set_identity',
+			'native float arrays cannot preserve repeated Python NaN object identity', '')
+	}
 	if original.api == '__py2v__.unsupported_unicode_surrogate' && original.args.len == 1
 		&& original.args[0] is Constant && (original.args[0] as Constant).value is string {
 		reason := (original.args[0] as Constant).value as string
