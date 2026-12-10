@@ -36,7 +36,7 @@ import os
 import unicodedata
 from dataclasses import dataclass, field
 from string import Formatter
-from typing import Any, Dict, Iterable, List, Optional, Set, Tuple, Union
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple, Union
 
 import comprehension_targets
 import infer
@@ -215,20 +215,20 @@ class AnalysisContext:
         return {b.name for b in self.table.bindings
                 if b.scope == scope_id and b.is_param and b.rebound}
 
-    def list_items(self, lists: List[ast.AST]) -> str:
-        """The annotation of the items of `lists` where all are lists of one exactly known item
-        type, by the values (`_assumed`) and by the declarations (`_represented`) alike, else "".
-        V then holds every part in one array type: no literal part takes another type from the
-        part beside it."""
+    def list_items(self, lists: List[ast.AST], items: Sequence[ast.AST] = ()) -> str:
+        """The annotation of the items of `lists`, and of `items`, where all are lists and items of
+        one exactly known item type, by the values (`_assumed`) and by the declarations
+        (`_represented`) alike, else "". V then holds every part in one array type: no literal
+        part takes another type from the part beside it."""
         if self.facts is None or not lists:
             return ""
         # a comprehension inside another reads both loops' names as V's `it`, computing wrongly
         loops = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
-        if any(isinstance(inner, loops) and inner is not outer for node in lists
+        if any(isinstance(inner, loops) and inner is not outer for node in [*lists, *items]
                for outer in ast.walk(node) if isinstance(outer, loops) for inner in ast.walk(outer)):
             return ""
         types, found = self.facts.types, set()
-        for node in lists:
+        for node, is_list in [(node, True) for node in lists] + [(node, False) for node in items]:
             if getattr(node, "_ref_items", False):
                 node = node.value
             # a shared list's slice, a runtime call, is a list of the shared list's type
@@ -236,9 +236,9 @@ class AnalysisContext:
                 node = node.args[0]
             for layer in ("_assumed", "_represented"):
                 type_id = getattr(node, layer, None)
-                if type_id is None or types[type_id]["k"] != "list":
+                if type_id is None or is_list and types[type_id]["k"] != "list":
                     return ""
-                found.add(types[type_id]["elem"])
+                found.add(types[type_id]["elem"] if is_list else type_id)
         return (_shown_item(types, found.pop()) or "") if len(found) == 1 else ""
 
     @staticmethod
@@ -3446,6 +3446,11 @@ def _node_to_dict(node: ast.AST, mutable_vars: Set[str],
                     element._integral_float_rebound = True
         result["elts"] = [_node_to_dict(e, mutable_vars, redefined, ctx) for e in node.elts]
         result["ctx"] = {"node_type": type(node.ctx).__name__}
+        starred = [e.value for e in node.elts if isinstance(e, ast.Starred)]
+        if (isinstance(node, ast.List) and isinstance(node.ctx, ast.Load) and starred
+                and (items := ctx.list_items(starred, [e for e in node.elts
+                                                       if not isinstance(e, ast.Starred)]))):
+            result["list_items"] = items
 
     elif isinstance(node, ast.Slice):
         result["lower"] = _node_to_dict(node.lower, mutable_vars, redefined, ctx) if node.lower else None

@@ -48,7 +48,7 @@ fn exercise(text string, stride int) {
 	mut first := [1, 2]
 	second := [3, 4]
 	println(arrays.append[int](first, second))
-	println(arrays.append(arrays.append(arrays.append([0], first), second), [5]))
+	println(arrays.flatten[int]([[0], first, second, [5]]))
 	println('${first} ${second}')
 	println(arrays.append[[]int]([[1]], [[2]]))
 	println([1, 2, 3, 4].count(it > 1 && it < 4))

@@ -1375,6 +1375,7 @@ fn parse_list(m map[string]json2.Any) List {
 		ctx:          parse_context(map_field(m, 'ctx'))
 		loc:          parse_location(m)
 		v_annotation: parse_type_annotation(m) or { '' }
+		list_items:   (m['list_items'] or { json2.Any('') }).str()
 	}
 }
 

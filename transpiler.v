@@ -6198,9 +6198,23 @@ fn (mut t VTranspiler) visit_assignment(node Assign, package_initializer bool) s
 				t.generator_aliases.delete(n.id)
 				t.non_generator_locals[n.id] = true
 			}
-			inferred := t.infer_expr_type(node.value)
+			mut inferred := t.infer_expr_type(node.value)
+			// V infers an unannotated display starting with i64(...) as []i64,
+			// even though its Python item type is int. A rebinding retains V's
+			// already-declared array element type.
+			previous := t.var_types[n.id] or { '' }
+			if n.id in node.redefined_targets && previous == '[]i64' {
+				inferred = previous
+			} else if node.value is List && node.value.elts.len > 0 {
+				first := node.value.elts[0]
+				if first is Constant && first.value is i64 {
+					inferred = '[]i64'
+				} else if first is UnaryOp && (first.op is USub || first.op is UAdd)
+					&& first.operand is Constant && first.operand.value is i64 {
+					inferred = '[]i64'
+				}
+			}
 			if inferred.len > 0 {
-				previous := t.var_types[n.id] or { '' }
 				// A rebinding does not change the declared type of a native Any map.
 				if !(n.id in node.redefined_targets && previous.starts_with('map[')
 					&& previous.ends_with(']Any')) {
@@ -7100,7 +7114,7 @@ pub fn (mut t VTranspiler) visit_ann_assign(node AnnAssign) string {
 		}
 
 		// Special handling for list initialization
-		if val is List {
+		if val is List && val.list_items == '' {
 			lst := val as List
 			if lst.elts.len > 0 {
 				mut elts := []string{}
@@ -11052,15 +11066,26 @@ pub fn (mut t VTranspiler) visit_binop(node BinOp) string {
 	return '${paren_left(left, prec)} ${op} ${paren_right(right, prec)}'
 }
 
-// concat_type is the V array type of a proven concatenation, by its operands where V's type
-// of one is known, else by the item type the frontend proved; for another expression, its
-// array type or ''.
+// concat_type is the V array type of a proven concatenation or display with starred lists, by
+// its lists where V's type of one is known, else by the item type the frontend proved; for
+// another expression, its array type or ''.
 fn (mut t VTranspiler) concat_type(expr Expr) string {
 	if expr is BinOp && expr.list_items != '' {
 		for operand in [*expr.left, *expr.right] {
 			typ := t.concat_type(operand)
 			if typ != '' {
 				return typ
+			}
+		}
+		return '[]' + t.map_type(expr.list_items)
+	}
+	if expr is List && expr.list_items != '' {
+		for part in expr.elts {
+			if part is Starred {
+				typ := t.concat_type(part.value)
+				if typ != '' {
+					return typ
+				}
 			}
 		}
 		return '[]' + t.map_type(expr.list_items)
@@ -14466,7 +14491,8 @@ pub fn (mut t VTranspiler) visit_subscript(node Subscript) string {
 			upper := if bound := slice.upper { t.visit_expr(bound) } else { '?int(none)' }
 			input := if receiver_type == 'string' { '${value}.runes()' } else { value }
 			// as for the concatenation itself, V's checker needs the item type given
-			items := if node.value is BinOp && node.value.list_items != '' {
+			items := if (node.value is BinOp && node.value.list_items != '')
+				|| (node.value is List && node.value.list_items != '') {
 				'[${receiver_type[2..]}]'
 			} else {
 				''
@@ -14625,21 +14651,33 @@ pub fn (mut t VTranspiler) visit_list(node List) string {
 	if has_starred {
 		mut parts := []string{}
 		mut curr_list := []string{}
+		// the expressions of the parts, for concatenation
+		mut operands := []Expr{}
+		mut curr_items := []Expr{}
 
 		for e in node.elts {
 			if e is Starred {
 				if curr_list.len > 0 {
 					parts << '[${curr_list.join(', ')}]'
 					curr_list = []
+					operands << Expr(List{
+						elts: curr_items
+					})
+					curr_items = []
 				}
 				parts << t.visit_expr((e as Starred).value)
+				operands << *(e as Starred).value
 			} else {
 				curr_list << t.visit_expr(e)
+				curr_items << e
 			}
 		}
 
 		if curr_list.len > 0 {
 			parts << '[${curr_list.join(', ')}]'
+			operands << Expr(List{
+				elts: curr_items
+			})
 		}
 
 		if parts.len == 0 {
@@ -14675,15 +14713,23 @@ pub fn (mut t VTranspiler) visit_list(node List) string {
 			}
 			element_type = typ
 		}
-		if native {
+		if native || node.list_items != '' {
 			if parts.len == 1 {
 				return '${as_receiver(result)}.clone()'
 			}
-			t.add_using('arrays')
-			for part in parts[1..] {
-				result = 'arrays.append(${result}, ${part})'
+			mut items := if native { element_type } else { t.concat_type(node)[2..] }
+			// A starred []i64 can be held under Python's list[int] annotation.
+			// Keep the V storage type when instantiating the generic helper.
+			if items == 'int' {
+				for part in node.elts {
+					if part is Starred && part.value is Name
+						&& t.var_types[part.value.id] == '[]i64' {
+						items = 'i64'
+						break
+					}
+				}
 			}
-			return result
+			return t.concatenation(items, operands, parts)
 		}
 		if parts.len > 1 {
 			// One literal evaluates the parts left to right; V checks its elements only outside
@@ -17931,6 +17977,9 @@ fn (mut t VTranspiler) infer_expr_type(expr Expr) string {
 			return ''
 		}
 		List {
+			if expr.list_items != '' {
+				return t.concat_type(expr)
+			}
 			// Infer list type from elements
 			lst := expr as List
 			if lst.elts.len > 0 {
