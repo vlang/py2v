@@ -78,11 +78,17 @@ loop_capture_escaped_refusal	does-not-compile	unknown function: py2v_unsupported
 match_basic	does-not-compile	cannot match `pyrt.Value` with `?void`
 mcp_types_runtime	needs-dependency	Imports mcp.types, which the suite does not install.
 none_handling	does-not-compile	cannot use `?void` as type `int` in return argument
+optional_fields_default_text	differs	line 2: CPython [True], V [py2v unsupported: default Python object representation requires runtime identity]
+optional_format_spec	does-not-compile	py2v_unsupported_optional_format_spec: Python formats the value an Optional holds
 optional_sequence_frozenset	does-not-compile	unknown function: py2v_unsupported_optional_sequence_text
 optional_sequence_set	does-not-compile	unknown function: py2v_unsupported_optional_sequence_text
 optional_sequence_tuple	does-not-compile	unknown function: py2v_unsupported_optional_sequence_text
 optional_sequence_tuple_listed	does-not-compile	unknown function: py2v_unsupported_optional_sequence_text
 optional_sequence_tuple_nullable	does-not-compile	unknown function: py2v_unsupported_optional_sequence_text
+optional_text_renamed_clash	differs	line 2: CPython [True], V [py2v unsupported: default Python object representation requires runtime identity]
+optional_text_renamed_letter	differs	line 2: CPython [True], V [py2v unsupported: default Python object representation requires runtime identity]
+optional_text_renamed_lower	differs	line 2: CPython [True], V [py2v unsupported: default Python object representation requires runtime identity]
+optional_text_renamed_private	differs	line 2: CPython [True], V [py2v unsupported: default Python object representation requires runtime identity]
 pathlib_path	needs-input	Requires a data.txt fixture in the working directory and deletes it.
 pathlib_runtime	differs	line 10: CPython [True], V [False]	windows
 prompt	needs-input	Reads stdin until the user enters <quit>.

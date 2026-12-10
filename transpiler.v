@@ -89,6 +89,7 @@ mut:
 	class_direct_fields map[string][]string
 	class_type_params   map[string][]string // type_params per class name
 	known_classes       map[string][]string
+	class_text_methods  map[string]bool // explicit Python __str__/__repr__ per class
 	// ref_classes holds the classes of this module that have a field of their own
 	// type (a linked-list or tree node). V refuses such a struct by value, and
 	// Python shares the object between every name, so an instance is a `&T`
@@ -455,6 +456,7 @@ pub fn new_transpiler() VTranspiler {
 		local_idents:         map[string]string{}
 		module_idents:        map[string]string{}
 		known_classes:        map[string][]string{}
+		class_text_methods:   map[string]bool{}
 		module_name:          ''
 		current_return_count: 0
 		mut_param_indices:    map[string][]int{}
@@ -2008,7 +2010,7 @@ fn (mut t VTranspiler) runtime_helper_declaration(kind string) string {
 			some, plain := if kind == 'optional_unshown_text' {
 				refused, 'value.str()'
 			} else {
-				refused, '${inner}(value)'
+				"return if v := value { ${inner}(v) } else { 'None' }", '${inner}(value)'
 			}
 			'fn ${name}[T](value T) string {\n\t\$if T is \$option {\n\t\t${some}\n\t} \$else {\n\t\treturn ${plain}\n\t}\n}'
 		}
@@ -2105,6 +2107,70 @@ fn (mut t VTranspiler) runtime_helper_declaration(kind string) string {
 		$compile_error('py2v_unsupported_truth_value: all() and any() need bool, number, str, list or dict elements')
 	}
 }"
+		}
+		'optional_formatted' {
+			'fn ${name}[T](value T) T {\n\t\$if T is \$option {\n\t\t' +
+				"\$compile_error('py2v_unsupported_optional_format_spec: Python formats the value an Optional holds')\n" +
+				'\t} \$else {\n\t\treturn value\n\t}\n}'
+		}
+		'optional_default_object_text' {
+			'fn ${name}[T](value T) string {\n' +
+				"\t$if T is $option {\n\t\tif value == none { return 'None' }\n\t}\n" +
+				"\tflush_stdout()\n\teprintln('py2v unsupported: default Python object representation requires runtime identity')\n\texit(1)\n}"
+		}
+		'optional_text', 'optional_repr' {
+			// Python's str() (`optional_text`) or repr() of a value that is, or holds, an Optional.
+			// V checks a branch only for the types it is used with, so the helpers the other
+			// branches name are declared only where a printed type needs them.
+			// str() shows a class's __str__, else its __repr__, and repr() only its __repr__
+			repr := t.runtime_helper_name('optional_repr')
+			shown, other, text := if kind == 'optional_repr' {
+				'py2v_dunder_repr', '', '${t.runtime_helper_name('quoted_text')}(value)'
+			} else {
+				'str', "\n\t\t\$for method in T.methods {\n\t\t\t\$if method.name == 'py2v_dunder_repr' {\n\t\t\t\treturn value.py2v_dunder_repr()\n\t\t\t}\n\t\t}", 'value'
+			}
+			'fn ${name}[T](value T) string {\n' + r"
+	$if T is $option {
+		return if v := value { NAME(v) } else { 'None' }
+	} $else $if T is $pointer {
+		return NAME(*value)
+	} $else $if T is $array {
+		mut items := []string{cap: value.len}
+		for item in value {
+			items << REPR(item)
+		}
+		return '[' + items.join(', ') + ']'
+	} $else $if T is $map {
+		mut items := []string{cap: value.len}
+		for key, item in value {
+			items << REPR(key) + ': ' + REPR(item)
+		}
+		return '{' + items.join(', ') + '}'
+	} $else $if T is bool {
+		return if value { 'True' } else { 'False' }
+	} $else $if T is $float {
+		return FLOAT(value)
+	} $else $if T is string {
+		return TEXT
+	} $else {
+		$for method in T.methods {
+			$if method.name == 'SHOWN' {
+				return value.SHOWN()
+			}
+		}OTHER
+		$if T is $struct {
+			flush_stdout()
+			eprintln('py2v unsupported: default Python object representation requires runtime identity')
+			exit(1)
+		}
+		return value.str()
+	}
+}".replace_each(['NAME', name, 'REPR', repr, 'FLOAT', t.runtime_helper_name('float_text'), 'TEXT',
+				text, 'SHOWN', shown, 'OTHER', other])
+		}
+		'quoted_text' {
+			// Python's repr() of a str: which characters it escapes is in the runtime's tables.
+			'fn ${name}(value string) string {\n\treturn pyrt.repr(value)\n}'
 		}
 		'native_map_pop' {
 			'fn ${name}[K, T](mut items map[K]T, key K) T {\n' +
@@ -4988,6 +5054,19 @@ pub fn (mut t VTranspiler) visit_class_def(node ClassDef) string {
 		struct_def = class_attr_values.join('\n') + '\n\n' + struct_def
 	}
 
+	// Python's text overrides the class itself defines, by its V name: V finds no base's method
+	for method in ['__str__', '__repr__'] {
+		t.class_text_methods['${emitted_name}.${method}'] = node.body.any(it is FunctionDef
+			&& it.name == method)
+	}
+	for key, typ in t.func_return_types.clone() {
+		// a method a base declares gives its result here too, unless it is defined again
+		name := key.all_after('.')
+		if key.all_before('.') in t.class_base_names[node.name]
+			&& !node.body.any(it is FunctionDef && it.name == name) {
+			t.func_return_types['${node.name}.${name}'] = typ
+		}
+	}
 	// Pre-pass: register return types of all methods that have explicit annotations
 	for stmt in node.body {
 		if stmt is FunctionDef {
@@ -4996,6 +5075,7 @@ pub fn (mut t VTranspiler) visit_class_def(node ClassDef) string {
 					ret_type := t.typename_from_annotation(*ret)
 					if ret_type.len > 0 {
 						t.func_return_types[stmt.name] = ret_type
+						t.func_return_types['${node.name}.${stmt.name}'] = ret_type
 					}
 					if ret_type == 'u64' && ret is Name && ret.id == 'u64' {
 						t.wide_members['method:${emitted_name}.${stmt.name}'] = true
@@ -10031,6 +10111,8 @@ pub fn (mut t VTranspiler) visit_binop(node BinOp) string {
 				}
 				mut values := []string{}
 				mut value_types := []string{}
+				// the conversion of each value
+				specs := fmt_str.replace('%%', '').split('%')[1..]
 				if node.right is Tuple {
 					tup := node.right as Tuple
 					for member in tup.elts {
@@ -10042,7 +10124,8 @@ pub fn (mut t VTranspiler) visit_binop(node BinOp) string {
 						return t.refuse_wide('compound percent formatting of an unsigned value')
 					}
 					for elt in tup.elts {
-						values << t.visit_expr(elt)
+						code := t.visit_expr(elt)
+						values << t.percent_text(elt, code, specs[values.len] or { '' })
 						value_types << t.infer_expr_type(elt)
 					}
 				} else {
@@ -10050,7 +10133,7 @@ pub fn (mut t VTranspiler) visit_binop(node BinOp) string {
 						if fmt_str == '%x' { return '${as_receiver(right)}.hex()' }
 						return t.refuse_wide('percent format for an unsigned value: ${fmt_str}')
 					}
-					values << right
+					values << t.percent_text(*node.right, right, specs[0] or { '' })
 					value_types << t.infer_expr_type(node.right)
 				}
 				if percent_repr_lost(fmt_str, value_types) {
@@ -12043,15 +12126,21 @@ fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type
 					if c.value is string {
 						fmt_str := c.value as string
 
-						// Precompute argument expressions
+						// Precompute argument expressions: the text an Optional shows, and by it the
+						// value itself, which a format spec or a field of it formats
 						mut arg_exprs := []string{}
+						mut values := map[string]string{}
 						for a in node.args {
-							arg_exprs << t.visit_expr(a)
+							code := t.visit_expr(a)
+							arg_exprs << t.optional_text(a, code, false) or { code }
+							values[arg_exprs.last()] = code
 						}
 						mut kw_exprs := map[string]string{}
 						for kw in node.keywords {
 							if arg := kw.arg {
-								kw_exprs[arg] = t.visit_expr(kw.value)
+								code := t.visit_expr(kw.value)
+								kw_exprs[arg] = t.optional_text(kw.value, code, false) or { code }
+								values[kw_exprs[arg]] = code
 							}
 						}
 
@@ -12181,7 +12270,7 @@ fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type
 										}
 										if ok2 && base.len > 0 {
 											if parsed < arg_exprs.len {
-												base_expr = arg_exprs[parsed]
+												base_expr = values[arg_exprs[parsed]]
 												base_node = node.args[parsed]
 											} else if parsed < node.args.len {
 												base_expr = t.visit_expr(node.args[parsed])
@@ -12287,6 +12376,7 @@ fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type
 									}
 								}
 								if expr.len > 0 {
+									if fmt_spec.len > 0 { expr = values[expr] or { expr } }
 									sb.write('$')
 									sb.write('{')
 									sb.write(expr)
@@ -14729,9 +14819,13 @@ fn (mut t VTranspiler) fmtval_segment(node FormattedValue) string {
 		t.text_losses++
 	}
 	if node.format_spec == none {
-		if text := t.native_scalar_text(node.value, expr) {
+		if text := t.optional_text(node.value, expr, node.conversion == int(`r`)) {
+			expr = text
+		} else if text := t.native_scalar_text(node.value, expr) {
 			expr = text
 		}
+	} else {
+		expr = t.formatted(node.value, expr)
 	}
 	return '\${${expr}}'
 }
@@ -15162,7 +15256,7 @@ pub fn (mut t VTranspiler) visit_joined_str(node JoinedStr) string {
 						if t.infer_expr_type(val.value) == 'Py2vNumber' {
 							format = t.runtime_helper('numeric_format')
 						}
-						inner += '\${${format}(${t.visit_expr(val.value)}, ${args})}'
+						inner += '\${${format}(${t.formatted(val.value, t.visit_expr(val.value))}, ${args})}'
 						continue
 					}
 				}
