@@ -5863,15 +5863,21 @@ def _state_truth_tests(tree: ast.Module, table: Optional[symbols.SymbolTable],
                 and not any(isinstance(n, ast.Name) and getattr(n, "_binding", None) in native_maps
                             for n in ast.walk(node))):
             return node
-        if isinstance(node, ast.Call) and runtime_available:
+        if isinstance(node, ast.Call):
             type_id = getattr(node, "_represented", getattr(node, "_assumed", None))
-            if type_id is not None and facts.types[type_id]["k"] == "union":
-                members = [facts.types[m]["k"] for m in facts.types[type_id]["members"]]
-                if len(members) == 2 and set(members) == {"str", "none"}:
-                    test = _runtime_call("has_text", [node], node)
-                    test._dynamic = False
-                    test._runtime_annotation = "bool"
-                    return test
+            members = ({facts.types[m]["k"] for m in facts.types[type_id]["members"]}
+                       if type_id is not None and facts.types[type_id]["k"] == "union"
+                       and len(facts.types[type_id]["members"]) == 2 else set())
+            scalars = {"int", "float", "bool", "str"} | ({"list", "dict"} if len_is_builtin else set())
+            if "none" in members and members & scalars and (
+                    not getattr(tree, "_owner_copies", False) or runtime_available and members == {"str", "none"}):
+                # a call that gives None or a number, str, list or dict: the backend reads the Option once,
+                # None as the type's false value, `(f() or { '' }) != ''`
+                other = ast.Constant(value=(members - {"none"}).pop())  # its kind, for a V type not resolved
+                test = ast.Call(func=ast.Name(id="optional_truth", ctx=ast.Load()), args=[node, other], keywords=[])
+                test = ast.fix_missing_locations(ast.copy_location(test, node))
+                test._api, test._dynamic, test._runtime_annotation = "__py2v__.optional_truth", False, "bool"
+                return test
         if plain:
             # `value` that may be None or a str, number or container: not None, and then
             # the test of that type. V narrows the option within the one condition.
@@ -8514,11 +8520,12 @@ def _lower_dynamic_values(tree: ast.Module, table: Optional[symbols.SymbolTable]
             if is_native_list_index and isinstance(node.func, ast.Attribute):
                 return native_call("native_list_index", [node.func.value, node.args[0]], node, "int")
             # Method lowering can change a native optional-string result to Value.
-            if (isinstance(node.func, ast.Attribute)
+            if ((isinstance(node.func, ast.Attribute)
                     and isinstance(node.func.value, ast.Name) and node.func.value.id == "pyrt"
                     and node.func.attr == "has_text" and len(node.args) == 1
+                    or getattr(node, "_api", "") == "__py2v__.optional_truth")
                     and getattr(node.args[0], "_api", "") == "__pyrt__.call_method"):
-                return _runtime_call("truth", node.args, node)
+                return _runtime_call("truth", node.args[:1], node)
             if is_value_join and isinstance(node.func, ast.Attribute):
                 iterable = (_runtime_call("box", [node.args[0]], node)
                             if join_plain else node.args[0])
@@ -8684,6 +8691,8 @@ def _lower_dynamic_values(tree: ast.Module, table: Optional[symbols.SymbolTable]
             return node
 
     def truth(node: ast.expr) -> ast.expr:
+        if getattr(node, "_api", "") == "__py2v__.optional_truth" and dynamic(node.args[0]):
+            node = node.args[0]  # a runtime value: the runtime's test below
         if isinstance(node, ast.BoolOp):
             node.values = [truth(v) for v in node.values]
             return node
@@ -10752,7 +10761,10 @@ def _declare_optional_references(tree: ast.Module, table: symbols.SymbolTable, g
                 isinstance(node, ast.Call) and (names.get(to) or local.get(to) or ("",))[0] == k[0]
                 and not table.bindings[to].is_param and table.scopes[table.bindings[to].scope].kind != "class")
         if not safe or b and b.captured:
-            return bool(guessed) and _declare_optional_references(tree, table, guess=False)
+            if guessed:
+                return _declare_optional_references(tree, table, guess=False)
+            tree._owner_copies = True  # nothing new may build here: a V copy would be read
+            return False
     for (owner, attr), stmt in guessed.items():  # declared as a programmer would declare it
         union = ast.BinOp(left=ast.Name(id=fields[owner, attr][0], ctx=ast.Load()), op=ast.BitOr(), right=ast.Constant(value=None))
         body = parents[id(stmt)].body
