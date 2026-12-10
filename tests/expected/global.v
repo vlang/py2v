@@ -1,12 +1,18 @@
 module main
 
+const code_0 = 0
+
+const code_1 = 1
+
+const l_a = [code_0, code_1]
+
+const code_a = 'a'
+
+const code_b = 'b'
+
+const l_b = [code_a, code_b]
+
 fn main() {
-	code_0 := 0
-	code_1 := 1
-	l_a := [code_0, code_1]
-	code_a := 'a'
-	code_b := 'b'
-	l_b := [code_a, code_b]
 	for i in l_a {
 		println(i)
 	}

@@ -21,6 +21,7 @@ Usage:
     python frontend/ast_dump.py <source.py>
 """
 
+import __future__
 import ast
 import copy
 import functools
@@ -8744,6 +8745,59 @@ def _constant_display(node: ast.AST, constants: set) -> bool:
     return False
 
 
+def _literal_number(node: ast.AST) -> Optional[Union[int, float]]:
+    """The value of a written int or float, with its sign."""
+    sign = 1
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
+        sign, node = (-1 if isinstance(node.op, ast.USub) else 1), node.operand
+    if isinstance(node, ast.Constant) and type(node.value) in (int, float):
+        return sign * node.value
+    return None
+
+
+def _safe_operation(op: ast.operator, left: ast.AST, right: ast.AST,
+                    facts: Optional[Any]) -> bool:
+    """An operation that cannot raise: a divisor, a shift count or the exponent of a base that
+    may be zero or negative is a literal that rules the error, or a complex power, out, and
+    the exponent of an int is written, which tells whether the power is an int or a float.
+    A product is of numbers, or repeats a sequence a written number of times: V refuses to
+    repeat one a negative number of times, where Python gives it empty."""
+    amount = _literal_number(right)
+    if isinstance(op, ast.Mult):
+        numbers = ("int", "float", "bool")
+        return _flat_kind(left, facts) in numbers and _flat_kind(right, facts) in numbers or any(
+            isinstance(count, int) and count >= 0 for count in (_literal_number(left), amount))
+    if isinstance(op, (ast.Div, ast.FloorDiv, ast.Mod)):
+        return bool(amount)
+    if isinstance(op, (ast.LShift, ast.RShift)):
+        return isinstance(amount, int) and amount >= 0
+    if isinstance(op, ast.Pow):
+        base = _literal_number(left)
+        return isinstance(amount, int) and amount >= 0 or base is not None and base > 0 and (
+            amount is not None or isinstance(base, float))
+    return True
+
+
+def _flat_kind(node: ast.AST, facts: Optional[Any]) -> str:
+    """The kind inference gives a value that is a number, string or bool, a tuple of ints, or
+    a list or dict of numbers or strings, each of one known type; otherwise "". A function
+    reading such a constant prints it as CPython does (not so a set, or a list of bools or
+    tuples), and no alias can change a part of it."""
+    type_id = getattr(node, "_assumed", None)
+    if type_id is None:
+        type_id = getattr(node, "_type", None)
+    if facts is None or type_id is None:
+        return ""
+    entry = facts.types[type_id]
+    kind = entry["k"]
+    parts = {"tuple": entry.get("elems") or [None], "list": [entry.get("elem")],
+             "dict": [entry.get("key"), entry.get("value")]}.get(kind)
+    if parts is None:
+        return kind if kind in ("int", "float", "str", "bool") else ""
+    kinds = ("int",) if kind == "tuple" else ("int", "float", "str")
+    return kind if all(p is not None and facts.types[p]["k"] in kinds for p in parts) else ""
+
+
 def _v_spelling(name: str) -> str:
     return name.strip("_").lower()
 
@@ -9561,22 +9615,21 @@ def _builtin_exception_names() -> frozenset:
 
 
 def _mark_module_constants(tree: ast.Module, table: Optional[symbols.SymbolTable],
-                           package: bool) -> None:
+                           package: bool, facts: Optional[Any] = None) -> None:
     """Name the module-level values that functions read, so they become V constants.
 
     A V function cannot see a local of `main`. A name bound once at module level to a
-    literal value, and read inside a function, is declared as a module constant instead.
-    A name that another scope also binds stays where it was: V refuses a local that
-    repeats a constant's name.
+    literal value, and read inside a function, is declared as a module constant instead;
+    in a single file, so is a value computed from constants (`_computed_constant`), and a
+    name another constant's value reads. A name that another scope also binds stays where
+    it was: V refuses a local that repeats a constant's name.
     """
     if table is None:
         return
     read_in_function: set = set()
     for fn in ast.walk(tree):
         if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
-            for node in ast.walk(fn):
-                if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
-                    read_in_function.add(getattr(node, "_binding", None))
+            read_in_function |= _names_read(fn)
     read_in_initializer: set = set()
     if package:
         # Package initializers also become V module declarations. Preserve
@@ -9584,16 +9637,32 @@ def _mark_module_constants(tree: ast.Module, table: Optional[symbols.SymbolTable
         # reads the name directly.
         for stmt in tree.body:
             if isinstance(stmt, (ast.Assign, ast.AnnAssign)) and stmt.value is not None:
-                read_in_initializer.update(
-                    getattr(node, "_binding", None) for node in ast.walk(stmt.value)
-                    if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load))
+                read_in_initializer |= _names_read(stmt.value)
+    else:
+        # A constant is initialized before `main`, so a name its value reads has to be a
+        # constant too: `colors = (red, white, blue)` needs `red` when a function reads `colors`.
+        values = {getattr(stmt.targets[0], "_binding", None): stmt.value for stmt in tree.body
+                  if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1}
+        values.update((getattr(stmt.target, "_binding", None), stmt.value) for stmt in tree.body
+                      if isinstance(stmt, ast.AnnAssign) and stmt.value is not None)
+        pending = [binding_id for binding_id in read_in_function if binding_id in values]
+        while pending:
+            for binding_id in _names_read(values[pending.pop()]) - read_in_initializer:
+                if binding_id in values:
+                    read_in_initializer.add(binding_id)
+                    pending.append(binding_id)
     spellings: Dict[str, int] = {}
     for b in table.bindings:
         key = _v_spelling(b.name)
         spellings[key] = spellings.get(key, 0) + 1
+    # `literal` holds the literal values a function reads, built from such values only;
+    # any other constant has to pass `_computed_constant`
     constants: set = set()
-    names: List[str] = []
-    for stmt in tree.body:
+    literal: set = set()
+    unplain: set = set()
+    picked: List[Tuple[Optional[int], str, Optional[ast.expr]]] = []
+    escaping: List[set] = []
+    for index, stmt in enumerate(tree.body):
         if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1:
             target, value = stmt.targets[0], stmt.value
         elif isinstance(stmt, ast.AnnAssign) and stmt.value is not None:
@@ -9603,20 +9672,198 @@ def _mark_module_constants(tree: ast.Module, table: Optional[symbols.SymbolTable
         if not isinstance(target, ast.Name):
             continue
         if getattr(stmt, "_module_branch_choice", False):
-            names.append(target.id)
+            picked.append((None, target.id, None))
             continue
         binding_id = getattr(target, "_binding", None)
-        needed_by_initializer = isinstance(stmt, ast.AnnAssign) and binding_id in read_in_initializer
+        needed_by_initializer = binding_id in read_in_initializer and (
+            not package or isinstance(stmt, ast.AnnAssign))
         if binding_id is None or (binding_id not in read_in_function and not needed_by_initializer):
             continue
         b = table.bindings[binding_id]
         if b.scope != 0 or b.rebound or b.declared_global or spellings.get(_v_spelling(b.name), 0) != 1:
             continue
-        if not _constant_display(value, constants):
+        if (package or binding_id in read_in_function) and _constant_display(value, literal):
+            literal.add(binding_id)
+        elif package or not _computed_constant(tree, index, binding_id, constants, facts,
+                                               escaping, unplain):
             continue
         constants.add(binding_id)
-        names.append(target.id)
-    tree._module_consts = names
+        if not package and not _plain_text(value, unplain):
+            unplain.add(binding_id)
+        picked.append((binding_id, target.id, value))
+    if not package:
+        # A name picked only for another initializer stays a local when that one is not picked.
+        read = set(read_in_function)
+        for index in range(len(picked) - 1, -1, -1):
+            binding_id, _, value = picked[index]
+            if value is not None and binding_id not in read:
+                del picked[index]
+            elif value is not None:
+                read |= _names_read(value)
+    tree._module_consts = [name for _, name, _ in picked]
+
+
+def _names_read(node: ast.AST) -> set:
+    """The bindings of the names an expression or definition reads."""
+    return {getattr(name, "_binding", None) for name in ast.walk(node)
+            if isinstance(name, ast.Name) and isinstance(name.ctx, ast.Load)}
+
+
+# Methods that change a list, dict or set in place.
+_CONTAINER_MUTATORS = frozenset((
+    "add", "append", "clear", "difference_update", "discard", "extend", "insert",
+    "intersection_update", "pop", "popitem", "remove", "reverse", "setdefault", "sort",
+    "symmetric_difference_update", "update"))
+
+
+def _computed_constant(tree: ast.Module, index: int, binding_id: int, constants: set,
+                       facts: Optional[Any], escaping: List[set], unplain: set) -> bool:
+    """Whether the module value bound by `tree.body[index]`, computed from constants, can be
+    a V constant, which is computed before `main`: nothing written above it may print, as
+    computing it could stop the program on an integer overflow."""
+    value, initialized = tree.body[index].value, set()
+    return (all(_silent_statement(stmt, facts, initialized) for stmt in tree.body[:index])
+            and _raise_free(value, constants & initialized, facts) and _future_statements_first(tree)
+            and _plain_constant(tree, binding_id, value, facts, escaping, unplain))
+
+
+def _raise_free(value: ast.AST, constants: set, facts: Optional[Any]) -> bool:
+    """A value built from literals and `constants` whose runtime calls are pure and whose
+    operations raise nothing, so computing it earlier or later than Python cannot be seen."""
+    return (_constant_display(value, constants)
+            and all(_pure_api(call) for call in ast.walk(value) if getattr(call, "_api", ""))
+            and all(_safe_operation(op.op, op.left, op.right, facts) for op in ast.walk(value)
+                    if isinstance(op, ast.BinOp)))
+
+
+def _future_statements_first(tree: ast.Module) -> bool:
+    """Every future statement comes first in the file, after its docstring: `ast.parse`
+    accepts one anywhere, but CPython refuses to compile such a file."""
+    def future(node: ast.AST) -> bool:
+        return isinstance(node, ast.ImportFrom) and node.module == "__future__" and not node.level
+    body = tree.body[1:] if tree.body and isinstance(tree.body[0], ast.Expr) and isinstance(
+        tree.body[0].value, ast.Constant) and isinstance(tree.body[0].value.value, str) else tree.body
+    leading = next((i for i, stmt in enumerate(body) if not future(stmt)), len(body))
+    return sum(map(future, ast.walk(tree))) == leading
+
+
+def _pure_api(node: ast.AST) -> bool:
+    """A runtime call that only computes a value: one of py2v's own helpers, or a set made
+    from given elements. Other runtime functions may print, call back or keep state."""
+    if not isinstance(node, ast.Call):
+        return True
+    api = getattr(node, "_api", "")
+    return api.startswith("__py2v__.") or api in ("__pyrt__.frozenset_from", "__pyrt__.new_set")
+
+
+def _plain_constant(tree: ast.Module, binding_id: int, value: ast.expr, facts: Optional[Any],
+                    escaping: List[set], unplain: set) -> bool:
+    """Whether every reader sees the same value in a V constant: a flat value, and for a
+    container, one with plain text that the program never changes or hands where it could
+    change."""
+    kind = _flat_kind(value, facts)
+    if kind not in ("list", "dict"):
+        return bool(kind)
+    if not escaping:
+        escaping.append(_escaping_bindings(tree))
+    return binding_id not in escaping[0] and _plain_text(value, unplain)
+
+
+def _plain_text(node: ast.AST, unplain: set) -> bool:
+    """Whether the strings of a value print alike in V and Python inside a list or dict: each
+    comes, through no call, from a literal with no quote, backslash or unprintable character,
+    or from a constant not in `unplain`."""
+    for part in ast.walk(node):
+        if isinstance(part, ast.Call) or isinstance(part, ast.Name) and getattr(
+                part, "_binding", None) in unplain:
+            return False
+        if isinstance(part, ast.Constant) and isinstance(part.value, str) and (
+                "'" in part.value or "\\" in part.value or not part.value.isprintable()):
+            return False
+    return True
+
+
+def _escaping_bindings(tree: ast.Module) -> set:
+    """The bindings whose value the program changes in place, or hands to code that could
+    change or keep it: in V an alias of a constant is a copy."""
+    parents = {child: parent for parent in ast.walk(tree) for child in ast.iter_child_nodes(parent)}
+    found = set()
+    for name in ast.walk(tree):
+        if not isinstance(name, ast.Name) or not isinstance(name.ctx, ast.Load):
+            continue
+        node, up = name, parents.get(name)
+        while isinstance(up, (ast.Subscript, ast.Attribute)) and up.value is node:
+            # `x[i] = v`, `del x[i]`, `x.append(v)`, `x[i].sort()`
+            if not isinstance(up.ctx, ast.Load) or isinstance(up, ast.Attribute) and (
+                    up.attr in _CONTAINER_MUTATORS):
+                found.add(getattr(name, "_binding", None))
+            node, up = up, parents.get(up)
+        if node is not name:
+            continue
+        # the value itself, also through `y or x`, `x if c else y` and `f(key=x)`
+        while isinstance(up, (ast.BoolOp, ast.IfExp, ast.keyword)) and getattr(
+                up, "test", None) is not node:
+            node, up = up, parents.get(up)
+        if isinstance(up, (ast.Assign, ast.AnnAssign, ast.NamedExpr, ast.Return, ast.Yield,
+                           ast.YieldFrom, ast.Lambda, ast.arguments, ast.List, ast.Tuple,
+                           ast.Set, ast.Dict, ast.ListComp, ast.SetComp, ast.DictComp,
+                           ast.GeneratorExp)) or (
+                isinstance(up, ast.Call) and node is not up.func and not _reading_call(up)):
+            found.add(getattr(name, "_binding", None))
+    return found
+
+
+def _reading_call(call: ast.Call) -> bool:
+    """A call that only reads its arguments: a builtin, or a method of a string literal."""
+    func = call.func
+    return (isinstance(func, ast.Name) and getattr(func, "_binding", None) is None
+            or isinstance(func, ast.Attribute) and isinstance(func.value, ast.Constant))
+
+
+def _silent_statement(stmt: ast.stmt, facts: Optional[Any], initialized: set) -> bool:
+    """A module statement proved to make no visible effects before a hoisted constant:
+    no imports but future statements, decorators, custom class bases or nonliteral function
+    defaults. An assignment defines a lambda without defaults or has a value that cannot raise
+    (`_raise_free`) and reads only names bound above it (`initialized`, which it extends):
+    Python stops on `[1][5]`, `chr(-1)` or a name read before its binding above the
+    constant, and the V emitted for them does not."""
+    if isinstance(stmt, ast.Pass):
+        return True
+    # A future statement only selects how the file is compiled: a known feature runs nothing.
+    if isinstance(stmt, ast.ImportFrom) and stmt.module == "__future__" and not stmt.level:
+        return all(a.name in __future__.all_feature_names for a in stmt.names)
+    # Imports can print, fail, execute module code or change globals before a constant.
+    if isinstance(stmt, (ast.Import, ast.ImportFrom)):
+        return False
+    if isinstance(stmt, ast.Expr):
+        return isinstance(stmt.value, ast.Constant)
+    if isinstance(stmt, (ast.Assign, ast.AnnAssign)):
+        targets = stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target]
+        value = stmt.value
+        silent = all(isinstance(t, ast.Name) for t in targets) and (
+            value is None or _raise_free(value, initialized, facts) or isinstance(value, ast.Lambda)
+            and not value.args.defaults and not any(value.args.kw_defaults))
+        if value is not None:
+            initialized.update(getattr(t, "_binding", None) for t in targets)
+        return silent
+    if not isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) or getattr(
+            stmt, "_main_guard", False):
+        return False
+    # Even a builtin or imported decorator can print, raise or mutate module state.
+    if stmt.decorator_list:
+        return False
+    if isinstance(stmt, ast.ClassDef):
+        # Bases can execute metaclasses and __init_subclass__ even with a quiet body, which
+        # runs now and may read the module names bound so far and its own.
+        scope = set(initialized)
+        silent = not stmt.bases and not stmt.keywords and all(
+            _silent_statement(s, facts, scope) for s in stmt.body)
+    else:
+        # Nonliteral defaults can call functions or raise when the definition is executed.
+        silent = all(isinstance(d, ast.Constant)
+                     for d in stmt.args.defaults + stmt.args.kw_defaults if d is not None)
+    initialized.add(getattr(stmt, "_binding", None))
+    return silent
 
 
 def _is_display(node: ast.AST) -> bool:
@@ -12423,7 +12670,7 @@ def process_file(file_path: str, project: Optional[ProjectFacts] = None) -> str:
             _preserve_untranslated_format_fields(tree)
             _box_mixed_displays(tree, table, facts)
             _parameterize_bare_containers(tree, table, facts)
-            _mark_module_constants(tree, table, package=project is not None)
+            _mark_module_constants(tree, table, package=project is not None, facts=facts)
             # Backend comprehension substitution must not rename V's implicit error binding.
             err_bindings = {getattr(target, "_binding", None)
                             for node in ast.walk(tree) if isinstance(node, ast.comprehension)
