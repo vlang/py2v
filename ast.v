@@ -261,6 +261,7 @@ pub mut:
 pub struct Compare {
 pub mut:
 	truth_test   bool
+	same_object  bool // `is` between two references to objects of one class, or of a field and None
 	left         &Expr
 	ops          []CmpOp
 	comparators  []Expr

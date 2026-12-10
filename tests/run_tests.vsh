@@ -210,6 +210,9 @@ fn compare_fixture(fixture ExecutionCase) ExecutionResult {
 		'string_encode_strict_uncaught_range' {
 			"UnicodeEncodeError: 'latin-1' codec can't encode characters in position 1-2: ordinal not in range(256)"
 		}
+		'optional_fields_declared_none_attr' {
+			"AttributeError: 'NoneType' object has no attribute 'val'"
+		}
 		'sys_exit' { 'OK' }
 		else { '' }
 	}

@@ -2415,6 +2415,17 @@ fn (mut t VTranspiler) runtime_helper_declaration(kind string) string {
 			'fn ${name}[T](a []T) []T {\n' + '\tmut b := []T{cap: a.len}\n' + '\tfor v in a {\n' +
 				'\t\tif v !in b {\n' + '\t\t\tb << v\n' + '\t\t}\n' + '\t}\n' + '\treturn b\n' + '}'
 		}
+		'some' {
+			// The object of an optional reference; Python's AttributeError when it is None.
+			'fn ${name}[T](value ?&T, attr string) &T {\n\treturn value or {\n\t\tflush_stdout()\n' +
+				'\t\teprintln("' + r"AttributeError: 'NoneType' object has no attribute '${attr}'" +
+				'")\n\t\texit(1)\n\t}\n}'
+		}
+		'same' {
+			// Python's `is` for two references that may be None: the same object, or both None.
+			'fn ${name}[T](a ?&T, b ?&T) bool {\n\tx := a or { return b == none }\n' +
+				'\ty := b or { return false }\n\treturn voidptr(x) == voidptr(y)\n}'
+		}
 		'unbound_local' {
 			'@[noreturn]\nfn ${name}(var_name string) {\n\tflush_stdout()\n\teprintln(' + '"' +
 				r"UnboundLocalError: cannot access local variable '${var_name}' where it is not associated with a value" +
@@ -6680,8 +6691,9 @@ fn param_mut_mode(node FunctionDef, arg Arg, typename string, is_method bool) Pa
 	optional_value := !is_method && !in_walrus && is_optional_value_type(typename)
 	local_value := !in_walrus && for_rebinds_parameter(node.body, arg.arg)
 		&& (typename in ['', 'Any'] || typename.starts_with('[]') || typename.starts_with('map['))
+	// An optional object is passed by value, as Python passes it, never as the caller's own field.
 	if typename in v_value_param_types || optional_value || local_value
-		|| typename.starts_with('&pyrt.ListRef[') {
+		|| typename.starts_with('&pyrt.ListRef[') || (typename.starts_with('?&') && !arg.is_mutable) {
 		return .local_copy
 	}
 	return .v_mut_param
@@ -10821,6 +10833,11 @@ fn (mut t VTranspiler) boxed_equality(a string, b string, at string, bt string) 
 
 // visit_compare emits V code for comparison expressions (Compare).
 pub fn (mut t VTranspiler) visit_compare(node Compare) string {
+	if node.same_object {
+		left, right := t.visit_expr(*node.left), t.visit_expr(node.comparators[0])
+		same := '${t.runtime_helper('same')}(${left}, ${right})'
+		return if node.ops[0] is Is { same } else { '!' + same }
+	}
 	if node.ops.len > 1 && node.comparators.len == node.ops.len {
 		return t.visit_compare_chain(node)
 	}
@@ -11966,7 +11983,7 @@ fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type
 			}
 			return '${collapsed}()'
 		}
-		obj := as_receiver(t.visit_expr(attr_node.value))
+		obj := t.visit_receiver(attr_node)
 		method := attr_node.attr
 		// Append's operator spelling belongs to the call, never to a bound method value.
 		if method == 'append' && vargs.len > 0 {
@@ -13467,7 +13484,7 @@ pub fn (mut t VTranspiler) visit_attribute(node Attribute) string {
 		}
 	}
 
-	value := as_receiver(t.visit_expr(node.value))
+	value := t.visit_receiver(node)
 	mut attr := node.attr
 	mut field_escaped := false
 	// Field names in this table are already escaped. Encoding them again can
@@ -13500,6 +13517,15 @@ pub fn (mut t VTranspiler) visit_attribute(node Attribute) string {
 	}
 
 	return '${value}.${attr}'
+}
+
+// visit_receiver emits the object an attribute is read from, through Python's AttributeError if it may be None.
+fn (mut t VTranspiler) visit_receiver(node Attribute) string {
+	value := t.visit_expr(*node.value)
+	if node.api == '__py2v__.none_attr' {
+		return "${t.runtime_helper('some')}(${value}, '${node.attr}')"
+	}
+	return as_receiver(value)
 }
 
 fn (mut t VTranspiler) emit_string_index(value string, index Expr, catchable bool) string {

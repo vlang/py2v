@@ -740,7 +740,16 @@ fn (mut t VTranspiler) display_type(elts []Expr) string {
 // list, tuple or dict that holds one: `None`, or what the value itself shows. V prints its
 // own `Option(...)` form. It is none for any other value, which is shown as before.
 fn (mut t VTranspiler) optional_text(expr Expr, code string, quoted bool) ?string {
-	typ := t.optional_type(expr)
+	mut typ := t.optional_type(expr)
+	// A Python 'or' on an Optional object is lowered to IfExp. The result is
+	// a plain object, but still needs Python's text (not V's struct dump).
+	if typ == '' && expr is IfExp {
+		maybe := t.optional_display_emitted_type(expr.body)
+		otherwise := t.optional_display_emitted_type(expr.orelse)
+		if maybe.starts_with('?') && maybe.trim_left('?&') == otherwise.trim_left('&') {
+			typ = maybe
+		}
+	}
 	if typ == '' {
 		// a set or a tuple V holds as a runtime value or as V values of its own (`(?int, ?int)`)
 		emitted := t.optional_display_emitted_type(expr)

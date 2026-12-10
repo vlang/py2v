@@ -81,6 +81,11 @@ none_handling	does-not-compile	cannot use `?void` as type `int` in return argume
 optional_comprehension_bytes	does-not-compile	unknown function: py2v_unsupported_optional_sequence_text
 optional_comprehension_set	does-not-compile	unknown function: py2v_unsupported_optional_sequence_text
 optional_fields_default_text	differs	line 2: CPython [True], V [py2v unsupported: default Python object representation requires runtime identity]
+optional_fields_or_object	differs	line 3: CPython [<__main__.Node object at 0x...>], V [py2v unsupported: default Python object representation requires runtime identity]
+optional_fields_owner_assigned	does-not-compile	cannot access fields of an Option, handle the error with `or {...}` or propagate it with `?`. Deliberate: the program binds a second name to a Stack, which V would copy, so the file stays as on master.
+optional_fields_owner_listed	does-not-compile	cannot access fields of an Option, handle the error with `or {...}` or propagate it with `?`. Deliberate: the program puts a Stack in a list, which V would copy, so the file stays as on master.
+optional_fields_owner_passed_twice	does-not-compile	cannot access fields of an Option, handle the error with `or {...}` or propagate it with `?`. Deliberate: the program passes one Stack for two parameters, one of which V would copy, so the file stays as on master.
+optional_fields_owner_returned	does-not-compile	cannot access fields of an Option, handle the error with `or {...}` or propagate it with `?`. Deliberate: the program returns its Stack parameter, which V would copy, so the file stays as on master.
 optional_format_spec	does-not-compile	py2v_unsupported_optional_format_spec: Python formats the value an Optional holds
 optional_percent_none	differs	line 1: CPython [TypeError: format argument: %d requires a real number, not NoneType], V [py2v unsupported: %d on None requires TypeError]
 optional_sequence_frozenset	does-not-compile	unknown function: py2v_unsupported_optional_sequence_text

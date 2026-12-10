@@ -1237,6 +1237,7 @@ fn parse_compare(m map[string]json2.Any) Compare {
 	}
 	return Compare{
 		truth_test:   (m['truth_test'] or { json2.Any(false) }).bool()
+		same_object:  (m['same_object'] or { json2.Any(false) }).bool()
 		left:         parse_expr(map_field(m, 'left')) or {
 			&Expr(Constant{
 				value: NoneValue{}
