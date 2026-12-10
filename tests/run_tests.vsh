@@ -150,10 +150,12 @@ fn compare_execution(python string, source string, generated string, expected_fa
 	py_output := cpython.output.replace('\r', '')
 	v_output := native.output.replace('\r', '')
 	if expected_failure != '' {
-		// For uncaught exceptions CPython prints a traceback before the class and message.
+		// For uncaught exceptions CPython prints a traceback before the class and message,
+		// after the output of a script, which it flushes first.
+		shown := py_output[..py_output.index('Traceback (most recent call last):') or { 0 }]
 		if cpython.exit_code == 1 && native.exit_code == 1
 			&& py_output.trim_space().split('\n').last() == expected_failure
-			&& v_output.trim_space() == expected_failure {
+			&& v_output.trim_space() == (shown + expected_failure).trim_space() {
 			return ExecutionResult{}
 		}
 	} else if cpython.exit_code == 0 && native.exit_code == 0 && py_output == v_output {
@@ -210,7 +212,7 @@ fn compare_fixture(fixture ExecutionCase) ExecutionResult {
 		'string_encode_strict_uncaught_range' {
 			"UnicodeEncodeError: 'latin-1' codec can't encode characters in position 1-2: ordinal not in range(256)"
 		}
-		'optional_fields_declared_none_attr' {
+		'optional_fields_declared_none_attr', 'optional_fields_cleared' {
 			"AttributeError: 'NoneType' object has no attribute 'val'"
 		}
 		'sys_exit' { 'OK' }

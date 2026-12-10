@@ -86,7 +86,7 @@ fn main_func() {
 	mut second := build(4)
 	println('${second.size} ${second.pop()} ${second.peek()} ${total(second)}')
 	println('${first.size} ${first.pop()} ${first.pop()} ${total(first)}')
-	println((build(2).peek()).str() + ' ' + (py2v_some1(py2v_some1(first.top, 'next').next, 'x').x).str() + ' ' + (if py2v_some1(py2v_some1(first.top, 'next').next, 'next').next == none {
+	println((build(2).peek()).str() + ' ' + (py2v_some1(py2v_some1(first.top, 'next').next, 'x').x).str() + ' ' + (if py2v_absent1(py2v_some1(py2v_some1(first.top, 'next').next, 'next').next) {
 		'True'
 	} else {
 		'False'
@@ -114,6 +114,10 @@ fn py2v_integer_add1(a int, b int, site string, operation string) int {
 	min := -max - 1
 	if (b > 0 && a > max - b) || (b < 0 && a < min - b) { py2v_integer_overflow1(site, operation) }
 	return a + b
+}
+
+fn py2v_absent1[T](value ?&T) bool {
+	return value == none
 }
 
 fn main() {

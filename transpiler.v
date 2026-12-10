@@ -2421,6 +2421,10 @@ fn (mut t VTranspiler) runtime_helper_declaration(kind string) string {
 				'\t\teprintln("' + r"AttributeError: 'NoneType' object has no attribute '${attr}'" +
 				'")\n\t\texit(1)\n\t}\n}'
 		}
+		'absent' {
+			// `is None` of a field, by a call: V would trust the field after another name cleared it.
+			'fn ${name}[T](value ?&T) bool {\n\treturn value == none\n}'
+		}
 		'same' {
 			// Python's `is` for two references that may be None: the same object, or both None.
 			'fn ${name}[T](a ?&T, b ?&T) bool {\n\tx := a or { return b == none }\n' +
@@ -10835,8 +10839,9 @@ fn (mut t VTranspiler) boxed_equality(a string, b string, at string, bt string) 
 pub fn (mut t VTranspiler) visit_compare(node Compare) string {
 	if node.same_object {
 		left, right := t.visit_expr(*node.left), t.visit_expr(node.comparators[0])
-		same := '${t.runtime_helper('same')}(${left}, ${right})'
-		return if node.ops[0] is Is { same } else { '!' + same }
+		kind, args := if right == 'none' { 'absent', left } else { 'same', '${left}, ${right}' }
+		same := '${t.runtime_helper(kind)}(${args})'
+		return if node.ops[0] is Is || node.ops[0] is Eq { same } else { '!' + same }
 	}
 	if node.ops.len > 1 && node.comparators.len == node.ops.len {
 		return t.visit_compare_chain(node)

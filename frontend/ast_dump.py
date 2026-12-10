@@ -10150,7 +10150,7 @@ def _declare_optional_references(tree: ast.Module, table: symbols.SymbolTable) -
     def prove(test: ast.expr, present: bool, region: List[ast.AST]) -> None:
         """Up to the first statement that binds the name or sets an attribute of the path."""
         p = tested(test, present)
-        for root in region if p else []:
+        for root in region if p and not (len(p) > 1 and risky(getattr(test, "left", test))) else []:
             stores = [n for n in ast.walk(root) if not isinstance(getattr(n, "ctx", None), ast.Load)
                       and (bound(n) == p[0] or getattr(n, "attr", None) in p[1:])]
             if stores in ([], [single(root)]):
@@ -10171,6 +10171,36 @@ def _declare_optional_references(tree: ast.Module, table: symbols.SymbolTable) -
         writes = free[binding] if table.scopes[table.bindings[binding].scope].kind == "function" else [min(free[binding], key=lambda s: (s.lineno, s.col_offset))]
         local[binding] = (k[0], any(kind(stmt.value)[1] for stmt in writes))
     parents = {id(child): node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+    def clears(nodes: List[ast.AST], init: bool = False) -> Set[Tuple[str, Tuple[Any, ...]]]:
+        """The attribute and path of each store or `del` in `nodes` that may leave an attribute None."""
+        return {(n.attr, path(n)) for n in nodes if isinstance(n, ast.Attribute) and not isinstance(n.ctx, ast.Load)
+                and not ((k := kind(getattr(parents.get(id(n)), "value", None))) and not k[1])
+                and not (init and getattr(n.value, "id", "") == "self")}
+    def named(nodes: List[ast.AST]) -> Set[str]:
+        return {getattr(n, "id", None) or getattr(n, "attr", "") for n in nodes}
+    defs = [(getattr(f, "name", "<lambda>"), {a for a, _ in clears(list(ast.walk(f)), getattr(f, "name", "") == "__init__")},
+             named(list(ast.walk(f)))) for f in ast.walk(tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda))]
+    may: Dict[str, Set[str]] = {name: set() for name, _, _ in defs}  # by name: what a function, or one it names, may clear
+    while more := [(name, add) for name, own, refs in defs if (add := own.union(*(may[r] for r in refs & may.keys())) - may[name])]:
+        for name, add in more:
+            may[name] |= add
+    def risky(test: ast.expr) -> bool:
+        """A field's None test V trusts to the end of its function, that a store through another path or a call may undo."""
+        scope, p, start = test, path(test), test
+        while not isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.Module)):
+            scope = parents.get(id(scope), tree)
+            start = scope if start is test and isinstance(scope, (ast.stmt, ast.Lambda)) else start
+        at = (start.lineno, start.col_offset)
+        after = [n for n in ast.walk(scope) if (getattr(n, "lineno", 0), getattr(n, "col_offset", -1)) >= at]
+        calls = (named(after) | {name for name in may if name.startswith("__") or name == "<lambda>"}) & may.keys()
+        loops = [m for n in after if n is not start and isinstance(n, (ast.For, ast.AsyncFor, ast.While)) for m in ast.walk(n)]
+        return (any(a == test.attr and (q != p or not q) for a, q in clears(after)) or any(test.attr in may[r] for r in calls)
+                or any(not isinstance(getattr(n, "ctx", None), ast.Load)  # in a loop, any write to the path
+                       and (bound(n) in p[:1] or getattr(n, "attr", None) in p[1:] + (test.attr,)) for n in loops)
+                or any(isinstance(n, ast.Call) and (  # a function held in a variable or a field
+                    table.bindings[bound(n.func)].kind not in ("import", "function", "class") if bound(n.func) is not None
+                    else n.func.attr not in may and bool(kind(n.func.value)) if isinstance(n.func, ast.Attribute)
+                    else not isinstance(n.func, ast.Name)) for n in after))
     for node in ast.walk(tree):
         if isinstance(node, (ast.If, ast.While, ast.IfExp)):
             prove(node.test, True, node.body if isinstance(node, ast.stmt) else [node.body])
@@ -10206,22 +10236,6 @@ def _declare_optional_references(tree: ast.Module, table: symbols.SymbolTable) -
                 and not table.bindings[to].is_param and table.scopes[table.bindings[to].scope].kind != "class")
         if not safe or b and b.captured:
             return False
-    def narrows(node: ast.AST) -> bool:
-        """A None test of a field in a condition, or in `and`/`or`: V narrows it, to the end of its function."""
-        field: Optional[ast.AST] = node
-        if isinstance(node, ast.Compare):  # `x.f is None`, `None is not x.f`, `x.f == None`
-            sides = [node.left, *node.comparators]
-            field = next((s for s in sides if not is_none(s)), None) if len(sides) == 2 and any(map(is_none, sides)) else None
-        if not (isinstance(field, ast.Attribute) and held(field)):
-            return False
-        up = parents.get(id(node))
-        while isinstance(up, ast.UnaryOp) and isinstance(up.op, ast.Not):
-            node, up = up, parents.get(id(up))
-        if isinstance(up, ast.BoolOp):  # except `x or y`, which reads `x` right after its test
-            return not (isinstance(up.op, ast.Or) and len(up.values) == 2 and up.values[0] is node is field)
-        return node in (getattr(up, "test", None), getattr(up, "guard", None), *getattr(up, "ifs", []))
-    if any(narrows(node) for node in ast.walk(tree)):
-        return False  # left as written: V would read a field that another name or a call has set to None
     # A local bound more than once that may be None is declared before V takes its first value's type.
     for scope in table.scopes:
         body = getattr(scope._node, "body", None) if scope.kind == "function" else None
@@ -10270,8 +10284,10 @@ def _declare_optional_references(tree: ast.Module, table: symbols.SymbolTable) -
         elif isinstance(node, ast.arg) and (k := names.get(bound(node))) and k[1] and k[0] in references:
             node._local_sequence_rebind = True  # passed as Python passes it, by value
         elif (isinstance(node, ast.Compare) and len(node.ops) == 1 and (a := kind(node.left)) and a[0] in references
-              and (b := kind(node.comparators[0])) and a[0] == b[0] and isinstance(node.ops[0], (ast.Is, ast.IsNot))):
-            node._same_object = True  # the same object
+              and (b := kind(node.comparators[0])) and (a[0] == b[0] or not b[0] and isinstance(node.left, ast.Attribute)
+                                                         and not caught and risky(node.left))
+              and isinstance(node.ops[0], (ast.Is, ast.IsNot) if b[0] else (ast.Is, ast.IsNot, ast.Eq, ast.NotEq))):
+            node._same_object = True  # the same object; a field's None test, by a call V cannot narrow
     return changed
 
 
