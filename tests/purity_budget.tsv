@@ -211,6 +211,7 @@ list_container_alias.v	3
 list_copy_boundary.v	2
 list_delete_alias.v	1
 list_delete_return.v	2
+list_extend_call_result.v	2
 list_field_alias.v	6
 list_forwarded_return.v	3
 list_frozenset_alias.v	4

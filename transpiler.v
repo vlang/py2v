@@ -171,6 +171,8 @@ mut:
 	integer_return_inputs map[string][]int
 	integer_return_names  []string
 	proven_counter_step   string
+	// statement_call is the location of the call that the statement being emitted consists of.
+	statement_call string
 	// loop_breaks has one entry per loop whose body is being emitted, innermost
 	// last, so a `break` knows whether it leaves a loop that has an `else`.
 	loop_breaks []LoopBreak
@@ -3613,6 +3615,21 @@ pub fn (mut t VTranspiler) new_tmp(prefix string) string {
 	return t.tmp_gen.next(prefix)
 }
 
+// push_items appends the items of the list `value` to `target`. V's checker takes the result
+// of a generic function pushed directly (`xs << arrays.append(a, b)`) for one item and builds
+// a wrong value, so the result of any call is pushed from a temporary.
+fn (mut t VTranspiler) push_items(target string, value string) string {
+	mut end := 0
+	for end < value.len && (value[end].is_alnum() || value[end] in [`_`, `.`]) {
+		end++
+	}
+	if end == value.len || value[end] != `(` {
+		return '${target} << ${value}'
+	}
+	items := t.new_tmp('items')
+	return '${items} := ${value}\n${target} << ${items}'
+}
+
 // indent_code indents `code` by `level` using a tab indent.
 pub fn (mut t VTranspiler) indent_code(code string, level int) string {
 	// refer to t to avoid v vet "unused receiver" warnings
@@ -6631,7 +6648,7 @@ fn (mut t VTranspiler) captured_aug_assign(node AugAssign, op_type string) strin
 	lines << '${if shared_add { 'mut ' } else { '' }}${old} := ${target}'
 	value := t.visit_expr(node.value)
 	if shared_add {
-		lines << '${old}.items << ${value}'
+		lines << t.push_items('${old}.items', value)
 		lines << '${target} = ${old}'
 	} else if op_type == 'Mod' {
 		result := t.new_tmp('aug_result')
@@ -6995,7 +7012,7 @@ fn (mut t VTranspiler) visit_aug_assign_once(node AugAssign, op_type string, tar
 	// `xs += ys` on a list appends; V has no `+=` for arrays
 	if op_type == 'Add' && node.target is Name {
 		if (t.var_types[(node.target as Name).id] or { '' }).starts_with('[]') {
-			return '${target} << ${val}'
+			return t.push_items(target, val)
 		}
 	}
 	// AugAssign has operator, not unary operator - convert to symbol
@@ -10341,7 +10358,10 @@ pub fn (mut t VTranspiler) visit_expr_stmt(node ExprStmt) string {
 			return out.join('\n')
 		}
 	}
+	saved_call := t.statement_call
+	t.statement_call = if node.value is Call { node.value.loc.str() } else { '' }
 	result := t.visit_expr(node.value)
+	t.statement_call = saved_call
 	if result.len == 0 {
 		return ''
 	}
@@ -13393,6 +13413,10 @@ fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type
 				return obj
 			}
 			'extend' {
+				// only a statement can hold the temporary push_items declares
+				if vargs.len > 0 && node.loc.str() == t.statement_call {
+					return t.push_items(obj, vargs[0])
+				}
 				if vargs.len > 0 {
 					return '${obj} << ${vargs[0]}'
 				}
