@@ -78,11 +78,13 @@ loop_capture_escaped_refusal	does-not-compile	unknown function: py2v_unsupported
 match_basic	does-not-compile	cannot match `pyrt.Value` with `?void`
 mcp_types_runtime	needs-dependency	Imports mcp.types, which the suite does not install.
 module_constant_call_refusals	does-not-compile	undefined ident: `inverse`
+module_constant_comprehension_refusals	does-not-compile	undefined ident: `primes`
 module_constant_forward_value	does-not-compile	undefined ident: `a`
 module_constant_initializer_refusals	does-not-compile	undefined ident: `colors`
 module_constant_prefix_base	does-not-compile	undefined ident: `a`
 module_constant_prefix_builtin	does-not-compile	undefined ident: `a`
 module_constant_prefix_class_forward	does-not-compile	undefined ident: `a`
+module_constant_prefix_comprehension	does-not-compile	undefined ident: `a`
 module_constant_prefix_decorator	does-not-compile	undefined ident: `a`
 module_constant_prefix_default	does-not-compile	undefined ident: `a`
 module_constant_prefix_forward	does-not-compile	undefined ident: `a`
