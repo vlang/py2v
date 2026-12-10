@@ -8726,8 +8726,9 @@ def _constant_display(node: ast.AST, constants: set, bound: Optional[frozenset] 
     """Whether a value is built only from literals and names of module constants.
 
     With `bound`, the comprehension targets in scope, the value may also be computed: it may
-    call the builtins `_constant_call` accepts, its runtime calls are pure (`_pure_api`), and
-    its operations raise nothing."""
+    compare, call the builtins `_constant_call` accepts and build a list or dict by a
+    comprehension over constants; its runtime calls are pure (`_pure_api`), and its
+    operations raise nothing."""
     def part(child: ast.AST) -> bool:
         return _constant_display(child, constants, bound, facts)
 
@@ -8753,8 +8754,23 @@ def _constant_display(node: ast.AST, constants: set, bound: Optional[frozenset] 
             bound is None or _pure_api(node)):
         # a runtime library object made once from constants: `logging.getLogger(__name__)`
         return all(part(a) for a in node.args)
-    return bound is not None and isinstance(node, ast.Call) and _constant_call(
-        node, constants, bound, facts)
+    if bound is None:
+        return False
+    scalars = ("int", "float", "str", "bool")
+    if isinstance(node, ast.Compare):
+        # V compares a tuple with a list, or two sets, as the lists of their elements
+        operands = [node.left] + node.comparators
+        return all(map(part, operands)) and all(
+            _flat_kind(left, facts) in scalars and (isinstance(op, (ast.In, ast.NotIn)) or (
+                _flat_kind(right, facts) in scalars))
+            for op, left, right in zip(node.ops, operands, operands[1:]))
+    if isinstance(node, (ast.BoolOp, ast.IfExp)):
+        # one type for every choice
+        return _flat_kind(node, facts) in scalars and all(
+            part(child) for child in ast.iter_child_nodes(node) if isinstance(child, ast.expr))
+    if isinstance(node, (ast.ListComp, ast.DictComp)):
+        return _constant_comprehension(node, constants, bound, facts)
+    return isinstance(node, ast.Call) and _constant_call(node, constants, bound, facts)
 
 
 # Builtins a computed module constant may call: they print nothing, and `_constant_call`
@@ -8831,6 +8847,53 @@ def _native_int(node: ast.AST, facts: Optional[Any]) -> bool:
     value = _literal_number(node)
     return _flat_kind(node, facts) in ("int", "bool") or isinstance(value, float) and (
         abs(value) < 2.0 ** 63)
+
+
+def _constant_comprehension(node: Union[ast.ListComp, ast.DictComp], constants: set,
+                            bound: frozenset, facts: Optional[Any]) -> bool:
+    """A comprehension with one `for` over `range` of constants, or over a module constant
+    that is a string, list, tuple or dict (or its `items()`, `keys()` or `values()`), whose
+    parts are computed from constants and its own targets."""
+    if len(node.generators) != 1:
+        return False
+    generator = node.generators[0]
+    source, target = generator.iter, generator.target
+    names = target.elts if isinstance(target, ast.Tuple) else [target]
+    if generator.is_async or not all(isinstance(n, ast.Name) for n in names):
+        return False
+    source, kinds = _iterated_value(source)
+    if isinstance(source, ast.Call) and isinstance(source.func, ast.Name) and (
+            source.func.id == "range" and getattr(source.func, "_binding", None) is None):
+        # a step of zero raises
+        sources = source.args
+        if source.keywords or not 1 <= len(sources) <= 3 or len(sources) == 3 and not (
+                _literal_number(sources[2])):
+            return False
+    elif isinstance(source, ast.Name) and _flat_kind(source, facts) in kinds:
+        sources = [source]
+    else:
+        return False
+    inner = bound | {getattr(n, "_binding", None) for n in names}
+    parts = [node.elt] if isinstance(node, ast.ListComp) else [node.key, node.value]
+    if any(isinstance(p, (ast.IfExp, ast.BoolOp)) for part in parts for p in ast.walk(part)):
+        # the backend types the elements by its own inference, which gives a choice no type
+        return False
+    return all(_constant_display(s, constants, bound, facts) for s in sources) and all(
+        _constant_display(p, constants, inner, facts) for p in parts + generator.ifs)
+
+
+def _iterated_value(source: ast.expr) -> Tuple[ast.expr, Tuple[str, ...]]:
+    """What a comprehension iterates and the kinds it may have: a dict through `items()`,
+    `keys()` or `values()`, a string through the `split("")` by which
+    `_iterate_string_characters` states its characters, or else the source itself."""
+    method = source.func.attr if isinstance(source, ast.Call) and isinstance(
+        source.func, ast.Attribute) and not source.keywords else ""
+    if method in ("items", "keys", "values") and not source.args:
+        return source.func.value, ("dict",)
+    if method == "split" and len(source.args) == 1 and isinstance(
+            source.args[0], ast.Constant) and source.args[0].value == "":
+        return source.func.value, ("str",)
+    return source, ("str", "list", "tuple", "dict")
 
 
 def _literal_number(node: ast.AST) -> Optional[Union[int, float]]:
@@ -9873,9 +9936,14 @@ def _plain_text(node: ast.AST, unplain: set) -> bool:
 
 
 def _plain_call(call: ast.Call) -> bool:
-    """A builtin call whose text, if any, is its arguments' or a plain character: no runtime
-    call."""
+    """A builtin call whose text, if any, is its arguments' or a plain character, or the
+    source of a comprehension: no runtime call."""
     func = call.func
+    if not getattr(call, "_api", "") and getattr(func, "_binding", None) is None and (
+            isinstance(func, ast.Name) and func.id == "range"
+            or _iterated_value(call)[0] is not call):
+        # numbers, a dict's entries or a string's characters
+        return True
     if getattr(call, "_api", "") or not isinstance(func, ast.Name) or (
             func.id not in _CONSTANT_BUILTINS or getattr(func, "_binding", None) is not None):
         return False
