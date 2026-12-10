@@ -52,31 +52,28 @@ fn main() {
 	py2v_items1 := py2v_slice_step1(more, ?int(none), ?int(none), -1)
 	words << py2v_items1
 	println(words)
-	py2v_items2 := arrays.append(more, words)
+	words << arrays.append[string](more, words)
+	println(words)
+	py2v_items2 := reversed_copy(more)
 	words << py2v_items2
 	println(words)
-	py2v_items3 := reversed_copy(more)
-	words << py2v_items3
-	println(words)
 	mut numbers := [1]
-	py2v_items4 := py2v_slice_step1([2, 3], ?int(none), ?int(none), -1)
-	numbers << py2v_items4
-	py2v_items5 := arrays.append(numbers, [4])
-	numbers << py2v_items5
+	py2v_items3 := py2v_slice_step1([2, 3], ?int(none), ?int(none), -1)
+	numbers << py2v_items3
+	numbers << arrays.append[int](numbers, [4])
 	println(numbers)
 	mut ratios := [0.5]
-	py2v_items6 := arrays.append(ratios, [1.5])
-	ratios << py2v_items6
-	py2v_items7 := py2v_slice_step1(ratios, ?int(none), ?int(none), -1)
-	ratios << py2v_items7
+	ratios << arrays.append[f64](ratios, [1.5])
+	py2v_items4 := py2v_slice_step1(ratios, ?int(none), ?int(none), -1)
+	ratios << py2v_items4
 	println(ratios)
 	mut kept := pyrt.list_ref[string](['s'])
 	alias := kept
-	mut py2v_old8 := kept
-	py2v_items9 := py2v_slice_step1(more, ?int(none), ?int(none), -1)
-	py2v_old8.items << py2v_items9
-	kept = py2v_old8
-	py2v_items10 := py2v_slice_step1(more, ?int(none), ?int(none), -1)
-	kept.items << py2v_items10
+	mut py2v_old5 := kept
+	py2v_items6 := py2v_slice_step1(more, ?int(none), ?int(none), -1)
+	py2v_old5.items << py2v_items6
+	kept = py2v_old5
+	py2v_items7 := py2v_slice_step1(more, ?int(none), ?int(none), -1)
+	kept.items << py2v_items7
 	println('${pyrt.str(pyrt.box(kept))} ${pyrt.str(pyrt.box(alias))}')
 }

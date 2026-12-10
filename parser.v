@@ -1153,6 +1153,7 @@ fn parse_binop(m map[string]json2.Any) BinOp {
 		}
 		loc:          parse_location(m)
 		v_annotation: parse_type_annotation(m) or { '' }
+		list_items:   (m['list_items'] or { json2.Any('') }).str()
 	}
 }
 

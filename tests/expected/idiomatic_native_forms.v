@@ -47,14 +47,10 @@ fn exercise(text string, stride int) {
 	println(arrays.max([1, 2, 3]) or { panic('!') })
 	mut first := [1, 2]
 	second := [3, 4]
-	println(arrays.append(first, second))
+	println(arrays.append[int](first, second))
 	println(arrays.append(arrays.append(arrays.append([0], first), second), [5]))
 	println('${first} ${second}')
-	println((fn (a [][]int, b [][]int) [][]int {
-		mut r := a.clone()
-		r << b
-		return r
-	}([[1]], [[2]])))
+	println(arrays.append[[]int]([[1]], [[2]]))
 	println([1, 2, 3, 4].count(it > 1 && it < 4))
 	println(first.filter(it > 1))
 	copied := first.map(it)
