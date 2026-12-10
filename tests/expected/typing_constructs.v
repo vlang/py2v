@@ -14,7 +14,7 @@ fn apply(f fn (int) string, x int) string {
 }
 
 fn maybe(x ?int) string {
-	return x.str()
+	return py2v_optional_text1(x)
 }
 
 fn py2v_optional_text1[T](value T) string {

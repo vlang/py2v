@@ -7,6 +7,12 @@ fn f(n int) ?int {
 	return if n > 0 { n } else { none }
 }
 
+fn show(y ?int) {
+	if y != none {
+		println('<${py2v_format1(y, '', '>', '', false, 8, '', -1, '')}>')
+	}
+}
+
 // py2v_format1 formats x as Python's format(x, spec) does, from the spec fields
 // py2v parsed: fill, align ('' for the default), sign, the 0 flag, width,
 // grouping separator, precision (-1 when absent) and type.
@@ -201,4 +207,5 @@ fn main() {
 	if x != none {
 		println('<${py2v_format1(py2v_optional_formatted1(x), '', '>', '', false, 8, '', -1, '')}>')
 	}
+	show(f(4))
 }

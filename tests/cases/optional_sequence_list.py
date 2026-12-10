@@ -7,6 +7,7 @@ def evens(n: int) -> list[int] | None:
 
 def show(items: list[int] | None) -> None:
     print(items, f"<{items}>", "%s" % items, "{}".format(items))
+    print(str(items), repr(items))
     if items is not None:
         print(items, f"<{items}>")
 

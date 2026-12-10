@@ -11,5 +11,5 @@ def get(n: int) -> P | None:
     return P(n) if n else None
 
 
-print(get(0), f"{get(0)!r}")
+print(get(0), f"{get(0)!r}", str(get(0)), repr(get(0)))
 print(f"{get(2)}".startswith("<__main__.P object at 0x"))

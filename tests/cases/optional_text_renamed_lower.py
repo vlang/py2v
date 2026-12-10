@@ -11,5 +11,5 @@ def get(n: int) -> item | None:
     return item(n) if n else None
 
 
-print(get(0), f"{get(0)!r}")
+print(get(0), f"{get(0)!r}", str(get(0)), repr(get(0)))
 print(f"{get(2)}".startswith("<__main__.item object at 0x"))

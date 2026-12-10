@@ -165,4 +165,5 @@ fn main() {
 	println((py2v_optional_text1([node(1), node(0)])).str() + ' ' + (py2v_optional_text1([thing(2)])).str() + ' ' + (py2v_optional_text1({
 		1: thing(3)
 	})).str() + ' ' + ('(' + [py2v_optional_repr1(node(4)), py2v_optional_repr1(thing(5))].join(', ') + ')').str())
+	println('${py2v_optional_text1(p(1))} ${py2v_optional_text1(node(2))} ${py2v_optional_repr1(node(3))} ${py2v_optional_text1(thing(0))} ${py2v_optional_repr1(thing(4))}')
 }

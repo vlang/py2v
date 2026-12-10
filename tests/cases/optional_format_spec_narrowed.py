@@ -8,3 +8,11 @@ def f(n: int) -> int | None:
 x = f(3)
 if x is not None:
     print(f"<{x:>8}>")
+
+
+def show(y: int | None) -> None:
+    if y is not None:
+        print(f"<{y:>8}>")
+
+
+show(f(4))

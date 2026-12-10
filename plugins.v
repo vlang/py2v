@@ -505,6 +505,7 @@ fn visit_str(mut t VTranspiler, node Call, args []string) (string, bool) {
 		return "''", true
 	}
 	arg := args[0]
+	if text := t.optional_text(node.args[0], arg, false) { return text, true }
 	if text := t.native_scalar_text(node.args[0], arg) {
 		return text, true
 	}
@@ -746,6 +747,11 @@ fn (mut t VTranspiler) optional_text(expr Expr, code string, quoted bool) ?strin
 		if !emitted.contains('?') { return none }
 		return t.sequence_text(expr, emitted, code, quoted)
 	}
+	// under its own None test V reads a name as its value: a plain scalar is shown as before
+	if !quoted && expr is Name && expr.id in t.narrowed
+		&& (typ in ['?int', '?i64', '?string'] || t.native_scalar_text(expr, code) != none) {
+		return none
+	}
 	// CPython uses an object identity in its default repr. A V struct dump is
 	// not a Python representation; refuse rather than silently print one.
 	for cls in typ.split_any('?&[] ,') {
@@ -799,9 +805,10 @@ fn (mut t VTranspiler) optional_text(expr Expr, code string, quoted bool) ?strin
 }
 
 // formatted gives the value a format spec applies to. Python formats the value an Optional holds,
-// and V its own `Option(...)` text, so one V holds as an Optional stops the build.
+// and V its own `Option(...)` text, so one V holds as an Optional stops the build. Under its own
+// None test V reads a name as its value.
 fn (mut t VTranspiler) formatted(expr Expr, code string) string {
-	if t.optional_type(expr) == '' { return code }
+	if t.optional_type(expr) == '' || (expr is Name && expr.id in t.narrowed) { return code }
 	return '${t.runtime_helper('optional_formatted')}(${code})'
 }
 
@@ -2474,6 +2481,11 @@ pub fn dispatch_builtin(mut t VTranspiler, fname string, node Call, args []strin
 	if node.func is Name && fname in ['chr', 'all', 'any']
 		&& (fname in t.module_functions || t.is_bound_in_scope(fname)) {
 		return '', false
+	}
+	// repr() of a value that may be None. Any other repr() is left as it is written.
+	if fname == 'repr' && node.func is Name && node.args.len == 1 && node.keywords.len == 0
+		&& fname !in t.module_functions && !t.is_bound_in_scope(fname) {
+		if text := t.optional_text(node.args[0], args[0], true) { return text, true }
 	}
 	result := dispatch_builtin_impl(mut t, fname, node, args)
 	if result.handled && result.using != '' {
