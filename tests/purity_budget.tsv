@@ -256,6 +256,14 @@ numeric_choice_dynamic.v	5
 optional_block_local.v	3
 optional_comprehension.v	1
 optional_comprehension_dict_values.v	8
+optional_fields_guessed_by_name.v	3
+optional_fields_guessed_copied.v	1
+optional_fields_guessed_dynamic.v	1
+optional_fields_guessed_mixed.v	2
+optional_fields_guessed_numbers.v	7
+optional_fields_guessed_owner_alias.v	1
+optional_fields_guessed_repr.v	1
+optional_fields_guessed_subclass.v	1
 optional_return_fallible.v	5
 optional_sequence_frozenset.v	3
 optional_sequence_tuple_listed.v	1

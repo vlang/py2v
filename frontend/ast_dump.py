@@ -10498,9 +10498,10 @@ def _unquote_annotations(tree: ast.Module, table: Optional[symbols.SymbolTable])
             node.annotation = unquoted(node.annotation)
 
 
-def _declare_optional_references(tree: ast.Module, table: symbols.SymbolTable) -> bool:
+def _declare_optional_references(tree: ast.Module, table: symbols.SymbolTable, guess: bool) -> bool:
     """Values that hold an object of one class of this file or None, as annotations, constructor calls and
-    plain writes show: declared before a local's first binding, read with Python's AttributeError."""
+    plain writes show: declared before a local's first binding, read with Python's AttributeError. With `guess`
+    (a file translated alone), also a field no annotation declares that every store sets to None or such an object."""
     classes: Dict[str, Optional[ast.ClassDef]] = {}
     for cls in ast.walk(tree):
         if isinstance(cls, ast.ClassDef):
@@ -10621,20 +10622,72 @@ def _declare_optional_references(tree: ast.Module, table: symbols.SymbolTable) -
                 known.update(id(n) for n in ast.walk(root) if path(n) == p)
             if stores:
                 break
-    # Suppose the one class the writes of a name show, then drop each that one of its writes refutes.
-    changed = True
-    while changed:
-        changed = False
-        for binding, stmts in free.items():
-            if binding not in local and len(found := shown(stmts)) == 1:
-                local[binding], changed = (found.pop(), True), True
-    while refuted := [b for b, k in local.items() if not holds(free[b], k[0])]:
-        for binding in refuted:
-            del local[binding]
-    for binding, k in local.items():  # outside a function, V types a name by its first value
-        writes = free[binding] if table.scopes[table.bindings[binding].scope].kind == "function" else [min(free[binding], key=lambda s: (s.lineno, s.col_offset))]
-        local[binding] = (k[0], any(kind(stmt.value)[1] for stmt in writes))
+    def settle() -> None:
+        """Suppose the one class the writes of a name show, then drop each that one of its writes refutes."""
+        local.clear()
+        changed = True
+        while changed:
+            changed = False
+            for binding, stmts in free.items():
+                if binding not in local and len(found := shown(stmts)) == 1:
+                    local[binding], changed = (found.pop(), True), True
+        while refuted := [b for b, k in local.items() if not holds(free[b], k[0])]:
+            for binding in refuted:
+                del local[binding]
+        for binding, k in local.items():  # outside a function, V types a name by its first value
+            writes = free[binding] if table.scopes[table.bindings[binding].scope].kind == "function" else [min(free[binding], key=lambda s: (s.lineno, s.col_offset))]
+            local[binding] = (k[0], any(kind(stmt.value)[1] for stmt in writes))
     parents = {id(child): node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+    # A field no annotation declares, first set at the top of `__init__`, where every store of its attribute in the file
+    # is a plain assignment of None or of an object of one class: neither class takes part in inheritance, no class
+    # defines the attribute's name, and nothing reaches attributes by name.
+    every = [cls for cls in ast.walk(tree) if isinstance(cls, ast.ClassDef)]
+    inherited = {_unparse_expr(base).split(".")[-1] for cls in every for base in cls.bases}
+    sealed = {cls.name for cls in tree.body if guess and isinstance(cls, ast.ClassDef) and classes.get(cls.name) is cls
+              and not (cls.bases or cls.keywords or cls.decorator_list) and cls.name not in inherited}
+    if any("__repr__" in (own := {getattr(f, "name", "") for f in cls.body}) and "__str__" not in own
+           and not getattr(cls, "_repr_text", False) for cls in every):
+        sealed = set()  # V would show an object of the class as a struct dump
+    defined = {getattr(n, "name", None) or getattr(getattr(n, "target", n), "id", "") for cls in every for n in cls.body} | {
+        t.id for cls in every for n in cls.body for t in getattr(n, "targets", []) if isinstance(t, ast.Name)}
+    stores: Dict[str, List[ast.expr]] = {}  # by attribute: the value of each store, or None for any other kind of store
+    for node in ast.walk(tree) if sealed else []:
+        if isinstance(node, ast.Attribute) and not isinstance(node.ctx, ast.Load):
+            at = parents[id(node)]  # `a.f = b.f = value` stores the value in each
+            stores.setdefault(node.attr, []).append(at.value if isinstance(at, ast.Assign) and node in at.targets else None)
+        elif {getattr(node, "id", ""), getattr(node, "attr", ""), getattr(node, "name", "")} & {
+                "setattr", "getattr", "delattr", "vars", "__dict__", "__setattr__", "__getattr__", "__getattribute__",
+                "__delattr__"}:
+            sealed = set()
+    guessed: Dict[Tuple[str, str], ast.Assign] = {}
+    for cls in (classes[name] for name in sealed):
+        inits = [f for f in cls.body if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef)) and f.name == "__init__"]
+        params = inits[0].args.posonlyargs + inits[0].args.args if len(inits) == 1 and not inits[0].decorator_list else []
+        for stmt in inits[0].body if params and params[0].annotation is None else []:
+            target = single(stmt)
+            if (isinstance(target, ast.Attribute) and bound(target.value) == bound(params[0]) is not None
+                    and (cls.name, target.attr) not in fields and target.attr not in defined
+                    and None not in stores[target.attr]):
+                guessed.setdefault((cls.name, target.attr), stmt)
+    def guesses() -> Dict[Tuple[str, str], Kind]:
+        """Each guessed field whose stores show one class, held as that class or None."""
+        return {at: (found.pop(), True) for at in guessed if at not in fields
+                and len(found := {k[0] for v in stores[at[1]] if (k := kind(v))} - {""}) == 1 and found <= sealed}
+    settle()
+    while more := guesses():  # suppose, as for names, then drop each field that one of its stores refutes
+        fields.update(more)
+        settle()
+    while refuted := [at for at in guessed if at in fields and not all(
+            (k := kind(v)) and k[0] in ("", fields[at][0]) for v in stores[at[1]])]:
+        for at in refuted:
+            del fields[at]
+        settle()
+    if guessed:
+        references = {owner for (owner, _), k in fields.items() if k and k[0] == owner}
+        for at in [at for at in guessed if at in fields and fields[at][0] not in references]:
+            del fields[at]  # an object V would copy: left as written
+        guessed = {at: stmt for at, stmt in guessed.items() if at in fields}
+        settle()
     def clears(nodes: List[ast.AST], init: bool = False) -> Set[Tuple[str, Tuple[Any, ...]]]:
         """The attribute and path of each store or `del` in `nodes` that may leave an attribute None."""
         return {(n.attr, path(n)) for n in nodes if isinstance(n, ast.Attribute) and not isinstance(n.ctx, ast.Load)
@@ -10699,7 +10752,13 @@ def _declare_optional_references(tree: ast.Module, table: symbols.SymbolTable) -
                 isinstance(node, ast.Call) and (names.get(to) or local.get(to) or ("",))[0] == k[0]
                 and not table.bindings[to].is_param and table.scopes[table.bindings[to].scope].kind != "class")
         if not safe or b and b.captured:
-            return False
+            return bool(guessed) and _declare_optional_references(tree, table, guess=False)
+    for (owner, attr), stmt in guessed.items():  # declared as a programmer would declare it
+        union = ast.BinOp(left=ast.Name(id=fields[owner, attr][0], ctx=ast.Load()), op=ast.BitOr(), right=ast.Constant(value=None))
+        body = parents[id(stmt)].body
+        body[body.index(stmt)] = ast.fix_missing_locations(ast.copy_location(ast.AnnAssign(
+            target=stmt.targets[0], annotation=union, value=stmt.value, simple=0), stmt))
+    changed = bool(guessed)
     # A local bound more than once that may be None is declared before V takes its first value's type.
     for scope in table.scopes:
         body = getattr(scope._node, "body", None) if scope.kind == "function" else None
@@ -12812,7 +12871,7 @@ def _process_source(source: str, file_path: str, project: Optional[ProjectFacts]
         _mark_numeric_methods(tree)
     _guard_nested_format_errors(tree)
     _unquote_annotations(tree, table)
-    if table is not None and _declare_optional_references(tree, table):
+    if table is not None and _declare_optional_references(tree, table, guess=project is None):
         table = _resolve_bindings(tree)
     comparison_types = {"Any", "pyrt.Value", "int", "bool", "float", "str"} | {
         n.name for n in ast.walk(tree) if isinstance(n, ast.ClassDef)}
