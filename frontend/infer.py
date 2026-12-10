@@ -1516,6 +1516,14 @@ class Analyzer:
     def call(self, n: ast.Call, env: Env) -> int:
         p = self.p
         fn_type = self.expr(n.func, env)
+        owner = getattr(n, "_property_owner", None)
+        if owner is not None and isinstance(n.func, ast.Attribute):
+            # a property read that calls the getter has the property's value, which an
+            # instance of a subclass reads from the class defining the getter
+            cb = next((cb for cb, cn in self.classes.items() if cn is owner), None)
+            getters = [s for s in self.methods.get((cb, n.func.attr), [])
+                       if self.functions[s].flavor == "property"]
+            return p.join_all([fn_type] + [self.get(("r", s, "")) for s in getters])
         args: List[Tuple[int, Optional[ast.AST]]] = []
         star: Optional[int] = None
         for a in n.args:

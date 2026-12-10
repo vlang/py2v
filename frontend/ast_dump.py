@@ -1439,15 +1439,23 @@ def _drop_overwritten_definitions(tree: ast.Module) -> None:
 
 
 def _lower_colliding_accessors(tree, table, facts):
-    """Give colliding descriptor accessors separate names and call them for known receivers."""
+    """Give colliding descriptor accessors separate names and call them for known receivers.
+    A read of a property with no setter or deleter calls its getter."""
     if table is None or facts is None:
         return False
     properties = {}
+    classes = {}
     for cls in ast.walk(tree):
         if not isinstance(cls, ast.ClassDef):
             continue
         methods = [stmt for stmt in cls.body if isinstance(stmt, ast.FunctionDef)]
         used = {stmt.name for stmt in methods} | set(_extract_class_declarations(cls))
+        bound = {node.name if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef,
+                                                 ast.ClassDef)) else node.id
+                 for stmt in cls.body for node in ast.walk(stmt)
+                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+                 or (isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load))}
+        classes[getattr(cls, "_binding", None)] = (cls, used | bound)
         for getter in methods:
             name = getter.name
             if not (len(getter.decorator_list) == 1
@@ -1468,12 +1476,17 @@ def _lower_colliding_accessors(tree, table, facts):
                     accessors.clear()
                     break
                 accessors[decorators[0].attr] = fn
-            if "deleter" not in accessors and not (
-                    "setter" in accessors and f"set_{name}" in used):
-                continue
             if len(table.bindings[getter._binding].sites) != len(accessors) + 1:
                 continue
             names = {"getter": name}
+            if not accessors:
+                # a read of a property without accessors calls the getter, which V
+                # would read as the method itself
+                properties[(cls._binding, name)] = names
+                continue
+            if "deleter" not in accessors and not (
+                    "setter" in accessors and f"set_{name}" in used):
+                continue
             for kind, fn in accessors.items():
                 candidate = f"py2v_property_{kind}_{name}"
                 while candidate in used:
@@ -1487,7 +1500,19 @@ def _lower_colliding_accessors(tree, table, facts):
     if not properties:
         return False
 
-    def method(target, kind):
+    def chain(binding):
+        found = []
+        while binding in classes:
+            cls, names = classes[binding]
+            found.append((binding, cls, names))
+            if not cls.bases:
+                return found
+            if len(cls.bases) != 1 or cls.keywords:
+                return []
+            binding = getattr(cls.bases[0], "_binding", None)
+        return []
+
+    def resolve(target, kind):
         if not isinstance(target, ast.Attribute):
             return None
         typ = getattr(target.value, "_assumed", getattr(target.value, "_type", None))
@@ -1496,7 +1521,29 @@ def _lower_colliding_accessors(tree, table, facts):
         fact = facts.types[typ]
         if fact["k"] != "instance":
             return None
-        return properties.get((fact["class_binding"], target.attr), {}).get(kind)
+        owner = fact["class_binding"]
+        if (owner, target.attr) in properties:
+            name = properties[(owner, target.attr)].get(kind)
+            return (name, classes[owner][0]) if name else None
+        if kind != "getter":
+            return None
+        # A subclass instance reads the getter of its single-base chain, unless a class
+        # below the getter's defines again a name of the getter's chain: V would call the
+        # base's method or read the base's field where Python uses the subclass's.
+        found = chain(owner)
+        for i, (binding, cls, names) in enumerate(found):
+            if (binding, target.attr) in properties:
+                above = set().union(*(names for _, _, names in found[i:]))
+                if any((names - {"__init__"}) & above for _, _, names in found[:i]):
+                    return None
+                return properties[(binding, target.attr)]["getter"], cls
+            if target.attr in names:
+                return None
+        return None
+
+    def method(target, kind):
+        found = resolve(target, kind)
+        return found[0] if found else None
 
     def access(target, name, args):
         func = ast.Attribute(value=target.value, attr=name, ctx=ast.Load())
@@ -1510,9 +1557,13 @@ def _lower_colliding_accessors(tree, table, facts):
 
     class Lower(ast.NodeTransformer):
         def visit_Attribute(self, node):
-            name = method(node, "getter") if isinstance(node.ctx, ast.Load) else None
+            found = resolve(node, "getter") if isinstance(node.ctx, ast.Load) else None
             self.generic_visit(node)
-            return access(node, name, []) if name else node
+            if not found:
+                return node
+            call = access(node, found[0], [])
+            call._property_owner = found[1]
+            return call
 
         def visit_Assign(self, node):
             target = node.targets[0]
