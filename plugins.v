@@ -174,6 +174,10 @@ fn visit_print(mut t VTranspiler, node Call, args []string) (string, bool) {
 			continue
 		}
 
+		if text := t.optional_text(arg, arg_str, false) {
+			parts << text
+			continue
+		}
 		// Check if argument has string annotation (e.g., IfExp returning strings)
 		ann := get_v_annotation(arg)
 		if ann == 'string' {
@@ -598,6 +602,184 @@ fn is_sorted_set_call(e Expr) bool {
 		return inner is Call && inner.func is Name && inner.func.id == 'set'
 	}
 	return false
+}
+
+// optional_display_emitted_type gives the V type py2v declared for `expr`: that of a variable,
+// a field or a result, or of an element of one of those, and '' where no declaration tells.
+fn (mut t VTranspiler) optional_display_emitted_type(expr Expr) string {
+	match expr {
+		Name {
+			// var_types names the class of an object; an Optional is one only as declared
+			typ := if expr.id == 'self' { t.current_class_name } else { t.var_types[expr.id] }
+			return if typ.contains('?') { '' } else { typ }
+		}
+		Attribute {
+			return t.class_field_types[t.optional_display_emitted_type(expr.value).trim_left('?&')][expr.attr][1]
+		}
+		Call {
+			if expr.func is Name {
+				id := expr.func.id
+				if typ := t.func_return_types[id] { return typ }
+				if id in t.class_field_types { return id }
+				// a function called above its definition gives the `T | None` it declares
+				ret := t.module_safe_signatures[id].returns or { return '' }
+				if ret is BinOp && ret.right is Constant && ret.right.value is NoneValue {
+					return t.typename_from_annotation(ret)
+				}
+			}
+			if expr.func is Attribute {
+				// the object's class, or the class a static method is called on
+				owner := t.optional_display_emitted_type(expr.func.value)
+				if owner.starts_with('map[') && expr.func.attr == 'values' {
+					return '[]' + owner.all_after(']')
+				}
+				class := if owner == '' && expr.func.value is Name {
+					expr.func.value.id
+				} else {
+					owner
+				}
+				return t.func_return_types['${class.trim_left('?&')}.${expr.func.attr}']
+			}
+		}
+		List {
+			// a display of values of one declared type is a V array of that type
+			first := t.optional_display_emitted_type(expr.elts[0] or { return '' })
+			if first != '' && expr.elts.all(t.optional_display_emitted_type(it) == first) {
+				return '[]' + first
+			}
+		}
+		Subscript {
+			owner := t.optional_display_emitted_type(expr.value)
+			if expr.slice !is Slice && (owner.starts_with('[]') || owner.starts_with('map[')) {
+				return owner.all_after(']')
+			}
+		}
+		IfExp {
+			// `if c { x } else { none }` is an Optional of what `x` is
+			if expr.orelse is Constant && expr.orelse.value is NoneValue {
+				body := t.optional_display_emitted_type(expr.body).trim_left('?')
+				return '?' + if body != '' { body } else { t.infer_expr_type(expr.body) }
+			}
+		}
+		else {}
+	}
+	return ''
+}
+
+// optional_type gives the emitted V type of `expr` when it is an Optional (`?T`) or a list
+// or dict that holds one, and '' otherwise.
+fn (mut t VTranspiler) optional_type(expr Expr) string {
+	mut elts := []Expr{}
+	match expr {
+		List { elts = expr.elts.clone() }
+		Tuple { elts = expr.elts.clone() }
+		Dict { elts = expr.values.clone() }
+		else {}
+	}
+	if expr is Dict {
+		for key in expr.keys { elts << key or { continue } }
+	}
+	typ := if elts.len > 0 { t.display_type(elts) } else { t.optional_display_emitted_type(expr) }
+	holds := (typ.starts_with('[]') || typ.starts_with('map[')) && typ.contains('?')
+	if (typ.starts_with('?') || holds) && 'Any' !in typ.split_any('?&[] ') && !typ.contains('pyrt.') {
+		return typ
+	}
+	return ''
+}
+
+// display_type gives a display of `elts` a list type when an element is, or holds, an
+// Optional: the emitted type of each such element, then the inferred type of every other,
+// which only picks its text helper. It is '' when no element is one.
+fn (mut t VTranspiler) display_type(elts []Expr) string {
+	mut typ := '[]'
+	mut held := false
+	for elt in elts {
+		own := t.optional_type(elt)
+		held = held || own != ''
+		typ += ' ' + if own != '' { own } else { t.infer_expr_type(elt).replace('?', '') }
+	}
+	return if held { typ } else { '' }
+}
+
+// optional_text gives the text Python shows for a value py2v emits as an Optional, or as a
+// list, tuple or dict that holds one: `None`, or what the value itself shows. V prints its
+// own `Option(...)` form. It is none for any other value, which is shown as before.
+fn (mut t VTranspiler) optional_text(expr Expr, code string, quoted bool) ?string {
+	typ := t.optional_type(expr)
+	if typ == '' {
+		// a set or a tuple V holds as a runtime value or as V values of its own (`(?int, ?int)`)
+		emitted := t.optional_display_emitted_type(expr)
+		if !emitted.contains('?') { return none }
+		return t.sequence_text(expr, emitted, code, quoted)
+	}
+	// CPython uses an object identity in its default repr. A V struct dump is
+	// not a Python representation; refuse rather than silently print one.
+	for cls in typ.split_any('?&[] ,') {
+		if '${cls}.__str__' in t.class_text_methods {
+			has_repr := t.class_text_methods['${cls}.__repr__']
+			has_str := t.class_text_methods['${cls}.__str__']
+			need_repr := quoted || typ.contains('[')
+			if (need_repr && !has_repr) || (!need_repr && !has_str && !has_repr) {
+				// Keep the correct None display; reject only a Some(value) at runtime.
+				if typ.starts_with('?') && !typ.contains('[') {
+					return '${t.runtime_helper('optional_default_object_text')}(${code})'
+				}
+				return t.unsupported_site('optional_default_object_text',
+					'Python default object text requires an identity-based repr', '')
+			}
+		}
+	}
+	words := typ.split_any('?&[] ')
+	if 'f64' in words || 'f32' in words {
+		t.add_using('strconv')
+		t.runtime_helper('float_text')
+	}
+	// a list, tuple or dict shows its elements as repr() does
+	if quoted || typ.contains('[') {
+		t.runtime_helper('optional_repr')
+		if 'string' in words {
+			t.add_using('pyrt')
+			t.runtime_helper('quoted_text')
+		}
+	}
+	if expr is Tuple {
+		mut items := []string{}
+		for elt in expr.elts {
+			own, item := t.optional_type(elt), t.visit_expr(elt)
+			if elt is Tuple && own != '' {
+				// a tuple display in it shows its own items the same way
+				items << t.optional_text(elt, item, true) or { item }
+				continue
+			}
+			items << t.sequence_text(elt, if own != '' { own } else { t.infer_expr_type(elt) }, item,
+				true) or { '${t.runtime_helper_name('optional_repr')}(${item})' }
+		}
+		return if items.len == 1 {
+			"'(' + ${items[0]} + ',)'"
+		} else {
+			"'(' + [${items.join(', ')}].join(', ') + ')'"
+		}
+	}
+	if text := t.sequence_text(expr, typ, code, quoted) { return text }
+	return '${t.runtime_helper(if quoted { 'optional_repr' } else { 'optional_text' })}(${code})'
+}
+
+// formatted gives the value a format spec applies to. Python formats the value an Optional holds,
+// and V its own `Option(...)` text, so one V holds as an Optional stops the build.
+fn (mut t VTranspiler) formatted(expr Expr, code string) string {
+	if t.optional_type(expr) == '' { return code }
+	return '${t.runtime_helper('optional_formatted')}(${code})'
+}
+
+// percent_text gives what the `%` conversion `spec` shows of a value V holds as an Optional: its
+// text for `%s` and a bare `%d`, its repr() for `%r`. V formats the value an Optional holds by a
+// width or a flag, so any other conversion is left as before.
+fn (mut t VTranspiler) percent_text(expr Expr, code string, spec string) string {
+	conv := spec.trim_left('-+ #.0123456789')
+	if conv#[..1] in ['s', 'r'] || (conv == spec && conv#[..1] in ['d', 'i']) {
+		return t.optional_text(expr, code, conv.starts_with('r')) or { code }
+	}
+	return code
 }
 
 fn is_simple_identifier(s string) bool {

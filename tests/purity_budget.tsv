@@ -236,6 +236,8 @@ optional_block_local.v	3
 optional_return_fallible.v	5
 optional_sequence_frozenset.v	3
 optional_sequence_tuple_listed.v	1
+optional_text.v	2
+optional_text_nested_tuple.v	1
 os_path_dirname.v	1
 parameter_bindings.v	1
 pathlib_path.v	7

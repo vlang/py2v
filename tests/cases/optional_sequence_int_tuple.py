@@ -1,5 +1,9 @@
-# A tuple of ints that a value declared `T | None` holds shows as Python shows it where V reads
-# the value itself, under its None test.
+# A tuple of ints that a value declared `T | None` holds shows as Python shows it: as None, as
+# the tuple, and where V reads the value itself under its None test.
+
+
+def span(n: int) -> tuple[int, int] | None:
+    return (n, n + 1) if n else None
 
 
 def show(pair: tuple[int, int] | None, run: tuple[int, ...] | None) -> None:
@@ -14,3 +18,5 @@ def show(pair: tuple[int, int] | None, run: tuple[int, ...] | None) -> None:
 show((1, -2), (3, 4, 5))
 show((0, 0), (7,))
 show(None, None)
+print(span(1), span(0), f"{span(2)!r}", "%s" % (span(3),), "{}".format(span(4)))
+print((span(1), 2), (span(0), 3))

@@ -1,0 +1,15 @@
+# A class with neither __str__ nor __repr__ has Python's default text, an object identity, even
+# when V names it differently (`P_struct`); py2v refuses such an object rather than print a V struct.
+
+
+class P:
+    def __init__(self, n: int) -> None:
+        self.n = n
+
+
+def get(n: int) -> P | None:
+    return P(n) if n else None
+
+
+print(get(0), f"{get(0)!r}")
+print(f"{get(2)}".startswith("<__main__.P object at 0x"))
