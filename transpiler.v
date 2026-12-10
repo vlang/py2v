@@ -1627,7 +1627,8 @@ fn (mut t VTranspiler) runtime_helper_declaration(kind string) string {
 }")
 			}
 		}
-		'string_replace', 'string_expandtabs' {
+		'string_replace', 'string_split', 'string_split_space', 'string_splitlines',
+		'string_expandtabs' {
 			return string_edit_declaration(kind, name)
 		}
 		'string_is_space' {
@@ -11253,6 +11254,10 @@ fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type
 		return t.unsupported_site('float_set_identity',
 			'native float arrays cannot preserve repeated Python NaN object identity', '')
 	}
+	if original.api == '__py2v__.unsupported_string_list_tuple' {
+		return t.unsupported_site('string_list_tuple',
+			'a tuple holding a string list needs Python tuple display', '')
+	}
 	if original.api == '__py2v__.unsupported_str_identity' {
 		return t.unsupported_site('str_identity', 'V strings do not retain Python object identity', '')
 	}
@@ -11468,10 +11473,14 @@ fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type
 	// An adapter can emit a plain vlib call. Only a direct Python method
 	// identified by the lexical planner has a generated result method.
 	local_method := original.api == '' && original.func is Attribute
-	if original.api in ['__py2v__.string_search_index', '__py2v__.native_value_error_string_search_index']
-		&& original.func is Attribute {
+	if original.api in ['__py2v__.string_search_index', '__py2v__.native_value_error_string_search_index',
+		'__py2v__.string_split', '__py2v__.native_value_error_string_split'] && original.func is Attribute {
 		obj := as_receiver(t.visit_expr(original.func.value))
-		return t.visit_string_search(original, original.func.attr, obj, original.args.map(t.visit_expr(it)))
+		args := original.args.map(t.visit_expr(it))
+		if original.api.ends_with('_split') {
+			return t.visit_string_edit(original, original.func.attr, obj, args)
+		}
+		return t.visit_string_search(original, original.func.attr, obj, args)
 	}
 	if original.guard > 0 {
 		// a call that can fail, in the body of a `try` whose handlers take the error

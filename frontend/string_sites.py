@@ -481,12 +481,19 @@ def mark_string_edits(tree, table):
         return
     nodes = list(ast.walk(tree))
     evidence = StringSites(nodes, table)
-    methods = {"replace", "expandtabs", "ljust", "rjust"}
+    methods = {"replace", "split", "rsplit", "splitlines", "expandtabs", "ljust", "rjust"}
     for node in nodes:
         if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
                 and node.func.attr in methods and not getattr(node, "_api", "")
                 and evidence.text(node.func.value)):
             node._api = "__py2v__.string_edit"
+            sep = node.args[0] if node.args else next(
+                (kw.value for kw in node.keywords if kw.arg == "sep"), None)
+            if node.func.attr in {"split", "rsplit"} and sep is not None:
+                fixed = isinstance(sep, ast.Constant) and (sep.value is None or type(sep.value) is str)
+                if not fixed or sep.value == "":
+                    # An empty separator raises a ValueError a handler can catch.
+                    node._api = "__py2v__.string_split"
 
 
 def mark_string_encode(node, exits):

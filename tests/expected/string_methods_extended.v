@@ -1,6 +1,7 @@
 module main
 
 import strings
+import pyrt
 
 type Py2vErrorArg = bool | i64 | string
 
@@ -71,8 +72,8 @@ fn main_func_py() ! {
 	s := 'hello world'
 	println('Hello world')
 	println('Hello World')
-	lines := 'one\ntwo\nthree'.split_into_lines()
-	println(lines)
+	lines := py2v_string_splitlines1('one\ntwo\nthree', false)
+	println(pyrt.str(pyrt.box(lines)))
 	tabbed := 'a\tb\tc'
 	println(py2v_string_expandtabs1(tabbed, 4))
 	b := 'hello'.bytes()
@@ -83,6 +84,32 @@ fn main_func_py() ! {
 	println('True')
 	println('True')
 	println('True')
+}
+
+fn py2v_string_splitlines1(text string, keep bool) []string {
+	breaks := '\n\r\u000b\u000c\u001c\u001d\u001e\u0085\u2028\u2029'.runes()
+	chars := text.runes()
+	mut parts := []string{}
+	mut start := 0
+	mut i := 0
+	for i < chars.len {
+		if chars[i] !in breaks {
+			i++
+			continue
+		}
+		end := i
+		if chars[i] == 13 && i + 1 < chars.len && chars[i + 1] == 10 {
+			i++
+		}
+		i++
+		stop := if keep { i } else { end }
+		parts << chars[start..stop].string()
+		start = i
+	}
+	if start < chars.len {
+		parts << chars[start..].string()
+	}
+	return parts
 }
 
 fn py2v_string_expandtabs1(text string, width int) string {
