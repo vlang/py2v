@@ -1560,9 +1560,13 @@ class Analyzer:
             return self.annotation(n.args[0])
         if qn in ("typing.TypeVar", "typing_extensions.TypeVar", "TypeVar"):
             return p.instance("typing.TypeVar")
-        # An itertools call py2v translates: `count` yields ints.
-        if getattr(n, "_itertools", "") == "count":
+        # An itertools call py2v translates copies its iterables and yields tuples of their items.
+        itertools_name = getattr(n, "_itertools", "")
+        if itertools_name == "count":
             return self.iterator(p.int)
+        if itertools_name:
+            item = p.join_all(self.element(t) for t in values[:1])
+            return self.iterator(p.add("tuple_of", elem=item))
         manifest = self.api_for_member(n.func, env)
         if manifest is not None and manifest["kind"] in ("function", "constructor", "method", "class"):
             if manifest.get("raises", True):

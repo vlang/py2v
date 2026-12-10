@@ -1,15 +1,22 @@
 """Calls of itertools functions that the backend writes as plain V loops.
 
 A call is translated only where it is the itertools function: a name imported from
-itertools, or a member of the module imported as itertools, bound nowhere else. `count`
-is translated only as the whole iterable of a `for` statement whose name nothing else
-assigns.
+itertools, or a member of the module imported as itertools, bound nowhere else. A call
+yielding tuples is translated only where they cannot be told from the V arrays that
+stand for them: it is what a `for` iterates, and the loop target is a tuple of names of
+the length the source states, or one name that is only indexed, joined, counted, summed,
+sorted or iterated inside the loop. `count` is translated only as the whole iterable of
+a `for` statement whose name nothing else assigns.
 """
 
 import ast
 
-FUNCTIONS = ("count",)
+import string_sites
+
+FUNCTIONS = ("combinations", "count")
 API = "__py2v__.itertools_"
+_READERS = ("sum", "len", "min", "max", "list", "sorted")
+_SCALARS = ("int", "float", "str", "bool")
 
 
 def _binding(node):
@@ -26,13 +33,44 @@ def _literal(node):
     return None
 
 
+def _natural(node):
+    """Whether the node is an int literal that is not negative."""
+    value = _literal(node)
+    return value is not None and value >= 0
+
+
+def _combinations_later_mutates(pool, size):
+    if isinstance(pool, (ast.List, ast.Tuple, ast.Constant)):
+        return False
+    return any(isinstance(n, (ast.Call, ast.Attribute, ast.Subscript, ast.NamedExpr))
+               and not (isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+                        and n.func.id == "len" and _binding(n.func) is None)
+               for n in ast.walk(size))
+
+
+def _range_step_can_raise(pool):
+    """Whether a `range` in a pool has a step that may be zero (a catchable ValueError)."""
+    return any(isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "range"
+               and _binding(n.func) is None and len(n.args) == 3 and not _literal(n.args[2])
+               for n in ast.walk(pool))
+
+
 def _shape(name, call):
     """The iterables and the integer arguments of a call written as translated, or None."""
     if any(isinstance(arg, ast.Starred) for arg in call.args) or call.keywords:
         return None
-    if len(call.args) > 2 or len(call.args) == 2 and _literal(call.args[1]) is None:
+    if name == "count":
+        if len(call.args) > 2 or len(call.args) == 2 and _literal(call.args[1]) is None:
+            return None
+        return [], call.args
+    if len(call.args) != 2:
         return None
-    return [], call.args
+    return call.args[:1], call.args[1:]
+
+
+def _arity(name, call):
+    """The length of every tuple the call yields, where the source states it."""
+    return _literal(call.args[1])
 
 
 class _Calls:
@@ -40,9 +78,15 @@ class _Calls:
         self.tree = tree
         self.table = table
         self.parents = {}
+        self.loads = {}
+        self.loops = {}
         for node in ast.walk(tree):
             for child in ast.iter_child_nodes(node):
                 self.parents[id(child)] = node
+            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+                self.loads.setdefault(_binding(node), []).append(node)
+            elif isinstance(node, (ast.For, ast.comprehension)) and isinstance(node.target, ast.Name):
+                self.loops.setdefault(_binding(node.target), []).append(node)
         clean = {b.id for b in table.bindings if b.kind == "import" and not b.rebound}
         self.names, self.modules = {}, set()
         # Only imports that run before any other module statement: nothing can call the
@@ -73,10 +117,21 @@ class _Calls:
         return None
 
     def loop(self, call):
-        """The `for` statement whose whole iterable is `call`."""
+        """The `for` statement or comprehension clause whose whole iterable is `call`."""
         parent = self.parents.get(id(call))
         if isinstance(parent, ast.For) and parent.iter is call:
             return parent
+        if isinstance(parent, ast.comprehension) and parent.iter is call and not parent.is_async:
+            owner = self.parents.get(id(parent))
+            if isinstance(owner, (ast.ListComp, ast.SetComp, ast.DictComp)):
+                return parent
+            # A generator is run to its end only by a reader that takes every item.
+            user = self.parents.get(id(owner))
+            if (isinstance(user, ast.Call) and len(user.args) == 1 and user.args[0] is owner
+                    and not user.keywords and isinstance(user.func, ast.Name)
+                    and user.func.id in ("sum", "list", "sorted", "min", "max")
+                    and _binding(user.func) is None):
+                return parent
         return None
 
     def underscore_escapes(self, loop):
@@ -93,11 +148,46 @@ class _Calls:
                    if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)
                    and _binding(n) == binding)
 
-    def target_fits(self, name, call, target):
-        if not isinstance(target, ast.Name) or _binding(target) is None:
+    def items_only(self, load, arity):
+        """Whether this read of a loop name sees only the items of the tuple it holds."""
+        parent = self.parents.get(id(load))
+        if isinstance(parent, ast.Subscript):
+            index = _literal(parent.slice)
+            return (parent.value is load and isinstance(parent.ctx, ast.Load)
+                    and index is not None and arity is not None
+                    and -arity <= index < arity)
+        if isinstance(parent, (ast.For, ast.comprehension)):
+            return parent.iter is load
+        if not (isinstance(parent, ast.Call) and len(parent.args) == 1 and parent.args[0] is load
+                and not parent.keywords):
             return False
-        # The loop counter is the name itself: nothing else may assign it.
-        return len(self.table.bindings[_binding(target)].sites) == 1
+        func = parent.func
+        if isinstance(func, ast.Name):
+            return (func.id in _READERS and _binding(func) is None
+                    and (func.id not in ("min", "max") or arity is not None and arity > 0))
+        return (isinstance(func, ast.Attribute) and func.attr == "join"
+                and isinstance(func.value, ast.Constant) and isinstance(func.value.value, str))
+
+    def target_fits(self, name, call, target):
+        if isinstance(target, ast.Tuple):
+            return (bool(target.elts) and all(isinstance(e, ast.Name) for e in target.elts)
+                    and name != "count" and _arity(name, call) == len(target.elts))
+        if not isinstance(target, ast.Name):
+            return False
+        binding = _binding(target)
+        if binding is None:
+            return False
+        sites = self.table.bindings[binding].sites
+        if name == "count":
+            # The loop counter is the name itself: nothing else may assign it.
+            return len(sites) == 1
+        # A name read after its loop is declared before it, with a type no tuple has.
+        inside = {id(node) for loop in self.loops[binding]
+                  for part in (loop.body if isinstance(loop, ast.For) else [self.parents[id(loop)]])
+                  for node in ast.walk(part)}
+        return (all(how in ("for", "comp_for") for _, _, how in sites)
+                and all(id(load) in inside and self.items_only(load, _arity(name, call))
+                        for load in self.loads.get(binding, [])))
 
 
 def candidates(tree, table):
@@ -108,6 +198,9 @@ def candidates(tree, table):
     calls = _Calls(tree, table)
     if not calls.names and not calls.modules:
         return False
+    # A negative size raises ValueError, which the V iterator reports by stopping the program:
+    # a size that is not a literal is translated only where nothing could catch the error.
+    exits = string_sites.uncaught(list(ast.walk(tree)))
     found = False
     for call in ast.walk(tree):
         if not isinstance(call, ast.Call) or getattr(call, "_api", ""):
@@ -117,7 +210,13 @@ def candidates(tree, table):
         shape = _shape(name, call) if loop else None
         if shape is None or not calls.target_fits(name, call, loop.target):
             continue
-        if name == "count" and calls.underscore_escapes(loop):
+        if name == "combinations" and (_combinations_later_mutates(call.args[0], call.args[1])
+                                        or not exits and _range_step_can_raise(call.args[0])):
+            continue
+        if name == "count":
+            if not isinstance(loop, ast.For) or calls.underscore_escapes(loop):
+                continue
+        elif not exits and not all(_natural(size) for size in shape[1]):
             continue
         call._itertools = name
         found = True
@@ -125,25 +224,49 @@ def candidates(tree, table):
 
 
 def confirm(tree, facts):
-    """Mark each candidate whose integer arguments are ints with `_api`, which names the
-    function and the kind of its items; drop the others. Return whether one was dropped."""
+    """Mark each candidate whose iterables hold one kind of scalar and whose counts are
+    ints with `_api`, which names the function and that scalar; drop the others. Return
+    whether one was dropped."""
     def entry(node):
         type_id = getattr(node, "_assumed", None)
         if type_id is None:
             type_id = getattr(node, "_type", None)
         return facts.types[type_id] if facts is not None and type_id is not None else {}
 
+    def element(node):
+        found = entry(node)
+        kind = found.get("k")
+        if kind == "list":
+            kind = facts.types[found["elem"]].get("k")
+            return kind if kind in _SCALARS else None
+        if kind == "instance" and found.get("name") == "range":
+            return "int"
+        return "str" if kind == "str" else None
+
     dropped = False
     for call in ast.walk(tree):
         name = getattr(call, "_itertools", "")
         if not name:
             continue
-        _, counts = _shape(name, call)
-        if any(entry(n).get("k") != "int" for n in counts):
+        pools, counts = _shape(name, call)
+        kinds = {element(pool) for pool in pools}
+        if None in kinds or len(kinds) > 1 or any(entry(n).get("k") != "int" for n in counts):
             _drop(call)
             dropped = True
             continue
-        call._api = API + name + ":int"
+        call._api = API + name + ":" + (kinds.pop() if kinds else "int")
+    return isolate(tree) or dropped
+
+
+def settle(tree):
+    """Drop the marks of calls left in a comprehension that was not written as a loop, and
+    return whether there was one."""
+    loops = {id(node.iter) for node in ast.walk(tree) if isinstance(node, ast.For)}
+    dropped = False
+    for call in ast.walk(tree):
+        if getattr(call, "_itertools", "") and id(call) not in loops:
+            _drop(call)
+            dropped = True
     return isolate(tree) or dropped
 
 

@@ -527,6 +527,17 @@ def mark_string_encode(node, exits):
         node._api = "__py2v__.string_encode_exact"
 
 
+def uncaught(nodes):
+    """Whether nothing in the file can catch an exception or see the program end, so that a
+    stop with CPython's error line is what CPython does."""
+    catching = (ast.Try, ast.With, ast.AsyncWith) + ((ast.TryStar,) if hasattr(ast, "TryStar") else ())
+    watched = any((isinstance(node, ast.Import) and any(alias.name == "atexit" for alias in node.names))
+                  or (isinstance(node, ast.ImportFrom) and node.module == "atexit")
+                  or (isinstance(node, ast.Attribute) and node.attr == "excepthook")
+                  for node in nodes)
+    return not watched and not any(isinstance(node, catching) for node in nodes)
+
+
 def mark_string_character_methods(tree, table):
     if table is None or table.scopes[0].has_star_import:
         return
@@ -534,12 +545,7 @@ def mark_string_character_methods(tree, table):
     evidence = StringSites(nodes, table)
     # where nothing can catch it or see the program end, a strict encoding may stop with CPython's
     # UnicodeEncodeError line
-    catching = (ast.Try, ast.With, ast.AsyncWith) + ((ast.TryStar,) if hasattr(ast, "TryStar") else ())
-    watched = any((isinstance(node, ast.Import) and any(alias.name == "atexit" for alias in node.names))
-                  or (isinstance(node, ast.ImportFrom) and node.module == "atexit")
-                  or (isinstance(node, ast.Attribute) and node.attr == "excepthook")
-                  for node in nodes)
-    exits = not watched and not any(isinstance(node, catching) for node in nodes)
+    exits = uncaught(nodes)
     for node in nodes:
         if (not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute)
                 or getattr(node, "_api", "") or not evidence.text(node.func.value)):
