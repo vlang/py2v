@@ -10320,6 +10320,22 @@ def _loop_comprehensions(tree: ast.Module, facts: Optional[infer.TypeFacts]) -> 
     reserved_names.update(n.arg for n in ast.walk(tree) if isinstance(n, ast.arg))
     reserved_names.update(n.name for n in ast.walk(tree)
                           if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)))
+    # A module assignment to sorted() hides the builtin inside functions too.
+    sorted_shadowed_by_assignment = any(
+        isinstance(stmt, (ast.Assign, ast.AnnAssign))
+        and any(isinstance(t, ast.Name) and t.id == "sorted"
+                for target in (stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target])
+                for t in ast.walk(target))
+        for stmt in tree.body)
+    if sorted_shadowed_by_assignment:
+        for call in ast.walk(tree):
+            if (isinstance(call, ast.Call) and isinstance(call.func, ast.Name)
+                    and call.func.id == "sorted" and len(call.args) == 1
+                    and not call.keywords
+                    and isinstance(call.args[0], ast.Call)
+                    and isinstance(call.args[0].func, ast.Name)
+                    and call.args[0].func.id == "set"):
+                call._api = "__py2v__.unsupported_shadowed_sorted"
     # a set comprehension is lowered through the builtin `set`, so no binding may hide it
     set_hidden = any(
         isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and n.name == "set"
@@ -10632,6 +10648,11 @@ def _loop_comprehensions(tree: ast.Module, facts: Optional[infer.TypeFacts]) -> 
                     for mark in ("_type", "_assumed"):
                         if hasattr(node, mark):
                             setattr(call, mark, getattr(node, mark))
+                    # A V float array cannot distinguish two fresh NaN objects from
+                    # repeated references to one NaN object, as Python sets can.
+                    if spelled(node.elt) == "float" and not isinstance(
+                            node.elt, (ast.BinOp, ast.Constant)):
+                        call._api = "__py2v__.unsupported_float_set_identity"
                     return call
                 return name
             return self.generic_visit(node)
@@ -10683,6 +10704,29 @@ def _loop_comprehensions(tree: ast.Module, facts: Optional[infer.TypeFacts]) -> 
                         name = f"py2v_comp{counter[0]}"
                 names[id(comp)] = name
                 reserved_names.add(name)
+                for user in ast.walk(stmt):
+                    if (isinstance(comp, ast.SetComp) and isinstance(user, ast.Compare)
+                            and len(user.ops) == 1
+                            and isinstance(user.ops[0], (ast.In, ast.NotIn))
+                            and user.comparators[0] is comp
+                            and not isinstance(user.left, ast.Constant)):
+                        original_left = user.left
+                        counter[0] += 1
+                        left_name = f"py2v_left{counter[0]}"
+                        while left_name in reserved_names:
+                            counter[0] += 1
+                            left_name = f"py2v_left{counter[0]}"
+                        reserved_names.add(left_name)
+                        saved = ast.copy_location(ast.Assign(
+                            targets=[ast.Name(id=left_name, ctx=ast.Store())],
+                            value=original_left), original_left)
+                        for part in ast.walk(saved):
+                            if not hasattr(part, "lineno"):
+                                ast.copy_location(part, original_left)
+                        before.append(saved)
+                        user.left = ast.copy_location(ast.Name(
+                            id=left_name, ctx=ast.Load()), original_left)
+                        break
                 before += loop(comp, name)
             for field, value in ast.iter_fields(stmt):
                 if isinstance(value, ast.expr):
