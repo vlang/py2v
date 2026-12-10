@@ -7425,6 +7425,15 @@ pub fn (mut t VTranspiler) visit_for(node For) string {
 		}
 	}
 
+	if node.iter is Call && node.iter.api.starts_with('${itertools_api}count') {
+		t.itertools_count_header(node, target, saved_renames, mut buf)
+		body, flag := t.visit_for_body(node, 1, has_else, writebacks)
+		buf << body
+		buf << '}'
+		t.emit_for_else(mut buf, flag_pos, node.orelse, flag, saved_renames)
+		return buf.join('\n')
+	}
+
 	// Synchronous iteration over a known generator call lowers to the same
 	// goroutine + channel loop as async for, with the channel argument first.
 	if node.iter is Call {
@@ -11409,6 +11418,9 @@ pub fn (mut t VTranspiler) visit_call(original Call) string {
 fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type string) string {
 	if original.api.starts_with('__py2v__.math_') {
 		return t.visit_stdlib_math(original)
+	}
+	if original.api.starts_with(itertools_api) {
+		return t.visit_itertools_call(original)
 	}
 	// A literal Python format string must not silently lose the width,
 	// precision, conversion, or alignment of wide-derived decimal text.
@@ -17009,6 +17021,9 @@ fn (mut t VTranspiler) infer_iter_elem_type(iter Expr) string {
 	// For range(), element type is int
 	if iter is Call {
 		c := iter as Call
+		if c.api.starts_with(itertools_api) {
+			return t.itertools_item_type(c)
+		}
 		if c.func is Name {
 			if (c.func as Name).id == 'range' {
 				return 'int'
