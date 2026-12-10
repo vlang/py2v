@@ -8,7 +8,7 @@ fn scaled(values []f64, factor f64) Py2vNumber {
 }
 
 fn variance(xs []f64, mean f64) f64 {
-	return py2v_true_div1(py2v_float_sum_optional1(xs.map(math.pow(it - mean, 2)), 0).as_float(), f64(xs.len))
+	return py2v_true_div1(py2v_float_sum_optional1(xs.map(py2v_float_pow1(it - mean, 2)), 0).as_float(), f64(xs.len))
 }
 
 fn weighted_total(prices []f64, qty int, rate f64) Py2vNumber {
@@ -80,6 +80,20 @@ fn py2v_float_sum1(values []f64, start f64, integer_start bool) f64 {
 fn py2v_float_sum_optional1(values []f64, start int) Py2vNumber {
 	if values.len == 0 { return Py2vNumber(start) }
 	return Py2vNumber(py2v_float_sum1(values, f64(start), true))
+}
+
+fn py2v_float_pow1(a f64, b f64) f64 {
+	if a == 0 && b < 0 && math.is_finite(b) {
+		panic('ZeroDivisionError: zero to a negative power')
+	}
+	if a < 0 && math.is_finite(a) && math.is_finite(b) && b != math.floor(b) {
+		panic('py2v_unsupported_complex_power: a negative float to a fractional power is a Python complex number')
+	}
+	power := math.pow(a, b)
+	if math.is_inf(power, 0) && math.is_finite(a) && math.is_finite(b) {
+		panic("OverflowError: (34, 'Numerical result out of range')")
+	}
+	return power
 }
 
 fn (value Py2vNumber) as_float() f64 {

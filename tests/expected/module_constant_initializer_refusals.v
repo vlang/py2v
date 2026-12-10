@@ -40,6 +40,20 @@ fn py2v_true_div1(a f64, b f64) f64 {
 	return a / b
 }
 
+fn py2v_float_pow1(a f64, b f64) f64 {
+	if a == 0 && b < 0 && math.is_finite(b) {
+		panic('ZeroDivisionError: zero to a negative power')
+	}
+	if a < 0 && math.is_finite(a) && math.is_finite(b) && b != math.floor(b) {
+		panic('py2v_unsupported_complex_power: a negative float to a fractional power is a Python complex number')
+	}
+	power := math.pow(a, b)
+	if math.is_inf(power, 0) && math.is_finite(a) && math.is_finite(b) {
+		panic("OverflowError: (34, 'Numerical result out of range')")
+	}
+	return power
+}
+
 @[noreturn]
 fn py2v_integer_overflow1(site string, operation string) {
 	flush_stdout()
@@ -146,7 +160,7 @@ fn main() {
 	odds := py2v_distinct1([one, 3])
 	scale := 4
 	share := py2v_true_div1(1, scale)
-	inverse_rate := math.pow(rate, -1)
+	inverse_rate := py2v_float_pow1(rate, -1)
 	doubled := py2v_integer_power1(2, one, 'module_constant_initializer_refusals.py:39')
 	dashes := '-'.repeat(one)
 	println('start')

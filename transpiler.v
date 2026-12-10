@@ -1,6 +1,7 @@
 module main
 
 import maps
+import math
 
 const max_generated_line_len = 121
 
@@ -1180,6 +1181,7 @@ fn (mut t VTranspiler) require_integer_helper(kind string) string {
 	}
 	if kind == 'inferred_power' {
 		t.require_integer_helper('power')
+		t.runtime_helper('float_pow')
 		t.add_using('math')
 	}
 	if kind == 'divmod' {
@@ -1429,8 +1431,9 @@ fn (mut t VTranspiler) integer_helper_declaration(kind string, name string) stri
 		}
 		'integer_inferred_power' {
 			power := t.runtime_helper_name('integer_power')
+			float_power := t.runtime_helper_name('float_pow')
 			return 'fn ${name}[T](base T, exponent int, site string) T {\n' +
-				'\t\$if T is \$float {\n\t\treturn T(math.pow(f64(base), f64(exponent)))\n' +
+				'\t\$if T is \$float {\n\t\treturn T(${float_power}(f64(base), f64(exponent)))\n' +
 				'\t} \$else \$if T is \$int && T !is u64 {\n' +
 				'\t\tvalue := ${power}(int(base), exponent, site)\n' +
 				'\t\tif value < int(math.minof[T]()) || value > int(math.maxof[T]()) {\n' +
@@ -2450,6 +2453,16 @@ fn (mut t VTranspiler) runtime_helper_declaration(kind string) string {
 			'fn ${name}(a f64, b f64) f64 {\n' + '\tif b == 0 {\n' +
 				"\t\tpanic('division by zero')\n" + '\t}\n' + '\treturn a / b\n' + '}'
 		}
+		'float_pow' {
+			'fn ${name}(a f64, b f64) f64 {\n' +
+				"\tif a == 0 && b < 0 && math.is_finite(b) {\n\t\tpanic('ZeroDivisionError: zero to a negative power')\n\t}\n" +
+				'\tif a < 0 && math.is_finite(a) && math.is_finite(b) && b != math.floor(b) {\n' +
+				"\t\tpanic('py2v_unsupported_complex_power: a negative float to a fractional power is a Python complex number')\n\t}\n" +
+				'\tpower := math.pow(a, b)\n' +
+				'\tif math.is_inf(power, 0) && math.is_finite(a) && math.is_finite(b) {\n' +
+				'\t\tpanic("OverflowError: (34, \'Numerical result out of range\')")\n\t}\n' +
+				'\treturn power\n}'
+		}
 		'float_floor_div' {
 			'fn ${name}(a f64, b f64) f64 {\n' +
 				"\tif b == 0 {\n\t\tpanic('ZeroDivisionError: division by zero')\n\t}\n" +
@@ -3337,8 +3350,7 @@ fn (mut t VTranspiler) native_integer_binary(op string, left Expr, right Expr, a
 		}
 	}
 	if kind == 'power' && r.high < 0 {
-		t.add_using('math')
-		return 'math.pow(f64(${lhs}), f64(${rhs}))'
+		return t.float_power(left, right, 'f64(${lhs})', 'f64(${rhs})')
 	}
 	if !growth && kind in ['add', 'sub', 'mul', 'left_shift'] {
 		if lt != 'bool' && rt != 'bool' {
@@ -3443,6 +3455,48 @@ fn (mut t VTranspiler) float_floor_division(divisor Expr, left_type string, righ
 		return t.zero_division_refusal()
 	}
 	return '${t.runtime_helper('float_floor_div')}(${float_argument(left_type, a)}, ${float_argument(right_type, b)})'
+}
+
+// float_power returns Python's float `a ** b`. Where both operands are literals Python's
+// result is known: a finite real power is plain `math.pow`, and a power Python refuses or
+// computes as a complex number is refused here. Any other power goes through the helper,
+// which stops where Python raises.
+fn (mut t VTranspiler) float_power(base Expr, exponent Expr, a string, b string) string {
+	t.add_using('math')
+	if x := literal_number(base) {
+		if y := literal_number(exponent) {
+			if x == 0 && y < 0 {
+				return t.unsupported_site('negative_zero_power', 'zero to a negative power raises a catchable Python ZeroDivisionError',
+					'')
+			}
+			finite := math.is_finite(x) && math.is_finite(y)
+			if finite && x < 0 && y != math.floor(y) {
+				return t.unsupported_site('complex_power', 'a negative number to a fractional power is a Python complex number',
+					'')
+			}
+			if finite && math.is_inf(math.pow(x, y), 0) {
+				return t.unsupported_site('power_overflow', 'the power overflows, which raises a catchable Python OverflowError',
+					'')
+			}
+			return 'math.pow(${a}, ${b})'
+		}
+	}
+	return '${t.runtime_helper('float_pow')}(${a}, ${b})'
+}
+
+// literal_number returns the value of an int or float literal, with or without a sign.
+fn literal_number(expr Expr) ?f64 {
+	if value := literal_signed_integer(expr) {
+		return f64(value)
+	}
+	if expr is Constant && expr.value is f64 {
+		return expr.value
+	}
+	if expr is UnaryOp && (expr.op is USub || expr.op is UAdd) {
+		value := literal_number(expr.operand)?
+		return if expr.op is USub { -value } else { value }
+	}
+	return none
 }
 
 // float_argument returns `code`, a native number of type `typ`, as V accepts it for an f64
@@ -6857,8 +6911,7 @@ fn (mut t VTranspiler) visit_aug_assign_once(node AugAssign, op_type string, tar
 		// Negative exponent: Python auto-promotes to float (x **= -1 gives float)
 		is_neg_exp := node.value is UnaryOp && (node.value as UnaryOp).op is USub
 		if is_float || is_neg_exp {
-			t.add_using('math')
-			return '${target} = math.pow(${old}, ${val})'
+			return '${target} = ${t.float_power(*node.target, node.value, old, val)}'
 		}
 		return '${target} = ${t.checked_integer('power', [old, val], node.loc)}'
 	}
@@ -10570,9 +10623,8 @@ pub fn (mut t VTranspiler) visit_binop(node BinOp) string {
 	mut op := op_to_symbol(get_op_type(node.op))
 	if node.op is Pow && t.infer_expr_type(node.left) == 'Py2vNumber'
 		&& t.infer_expr_type(node.right) in ['f64', 'float'] {
-		t.add_using('math')
 		t.runtime_helper('numeric_as_float')
-		return 'math.pow(${as_receiver(left)}.as_float(), ${right})'
+		return t.float_power(*node.left, *node.right, '${as_receiver(left)}.as_float()', right)
 	}
 	if node.op is Add || node.op is Sub || node.op is Mult || node.op is Div {
 		left_type := t.infer_expr_type(node.left)
@@ -10653,8 +10705,7 @@ pub fn (mut t VTranspiler) visit_binop(node BinOp) string {
 		// Check if exponent is negative - Python auto-promotes to float for negative exponents
 		is_neg_exp := node.right is UnaryOp && (node.right as UnaryOp).op is USub
 		if is_float || is_neg_exp {
-			t.add_using('math')
-			return 'math.pow(${left}, ${right})'
+			return t.float_power(*node.left, *node.right, left, right)
 		}
 		return t.checked_integer('power', [left, right], node.loc)
 	}

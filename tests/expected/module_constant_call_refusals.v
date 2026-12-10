@@ -14,6 +14,20 @@ fn show() {
 	println(root.str() + ' ' + (if ('e' in vowels) { 'True' } else { 'False' }).str() + ' ' + quotes.str() + ' ' + listed.str() + ' ' + bar.str() + ' ' + wide.str() + ' ' + edge.str() + ' ' + edge_name.str())
 }
 
+fn py2v_float_pow1(a f64, b f64) f64 {
+	if a == 0 && b < 0 && math.is_finite(b) {
+		panic('ZeroDivisionError: zero to a negative power')
+	}
+	if a < 0 && math.is_finite(a) && math.is_finite(b) && b != math.floor(b) {
+		panic('py2v_unsupported_complex_power: a negative float to a fractional power is a Python complex number')
+	}
+	power := math.pow(a, b)
+	if math.is_inf(power, 0) && math.is_finite(a) && math.is_finite(b) {
+		panic("OverflowError: (34, 'Numerical result out of range')")
+	}
+	return power
+}
+
 fn py2v_true_div1(a f64, b f64) f64 {
 	if b == 0 {
 		panic('division by zero')
@@ -80,7 +94,7 @@ fn py2v_float_text1[T](value T) string {
 fn main() {
 	base := 2
 	numbers := [4, 1, 3]
-	inverse := math.pow(f64(base), f64(-1))
+	inverse := py2v_float_pow1(f64(base), f64(-1))
 	half := py2v_true_div1(f64(numbers.len), base)
 	letter := rune(base + 63)
 	largest := arrays.max(numbers) or { panic('!') }
@@ -88,7 +102,7 @@ fn main() {
 	mut grown := numbers.sorted()
 	@shared := numbers.sorted()
 	mut handed := numbers.sorted()
-	root := math.pow(-8, f64(base) / 3)
+	root := py2v_float_pow1(-8, f64(base) / 3)
 	vowels := py2v_distinct1('aeiou'.split(''))
 	quotes := [rune(39), rune(34)]
 	listed := numbers.str()

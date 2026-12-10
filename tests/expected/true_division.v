@@ -37,6 +37,20 @@ fn py2v_float_text1[T](value T) string {
 	}
 }
 
+fn py2v_float_pow1(a f64, b f64) f64 {
+	if a == 0 && b < 0 && math.is_finite(b) {
+		panic('ZeroDivisionError: zero to a negative power')
+	}
+	if a < 0 && math.is_finite(a) && math.is_finite(b) && b != math.floor(b) {
+		panic('py2v_unsupported_complex_power: a negative float to a fractional power is a Python complex number')
+	}
+	power := math.pow(a, b)
+	if math.is_inf(power, 0) && math.is_finite(a) && math.is_finite(b) {
+		panic("OverflowError: (34, 'Numerical result out of range')")
+	}
+	return power
+}
+
 @[noreturn]
 fn py2v_integer_overflow1(site string, operation string) {
 	flush_stdout()
@@ -92,7 +106,7 @@ fn main() {
 	println(py2v_float_text1(py2v_true_div1(a, f64(b + 1))))
 	println(py2v_float_text1(py2v_true_div1(py2v_true_div1(a, b), f64(b))))
 	println(py2v_float_text1(math.floor(py2v_true_div1(a, b) / 1)))
-	println(py2v_float_text1(math.pow(2, py2v_true_div1(a, b))))
+	println(py2v_float_text1(py2v_float_pow1(2, py2v_true_div1(a, b))))
 	println(py2v_float_text1(py2v_true_div1(f64([1, 2, 3].len), b)))
 	println(py2v_float_text1(py2v_true_div1(f64(py2v_integer_power1(b, 3, 'true_division.py:20')), a)))
 	half := py2v_true_div1(a, b)
