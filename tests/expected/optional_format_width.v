@@ -66,6 +66,17 @@ fn py2v_optional_text1[T](value T) string {
 	}
 }
 
+fn py2v_optional_percent_int_text1[T](value T) string {
+	$if T is $option {
+		if v := value { return v.str() }
+		flush_stdout()
+		eprintln('py2v unsupported: %d on None requires TypeError')
+		exit(1)
+	} $else {
+		return value.str()
+	}
+}
+
 fn py2v_optional_default_object_text1[T](value T) string {
 	$if T is $option {
 		if value == none { return 'None' }
@@ -78,7 +89,7 @@ fn py2v_optional_default_object_text1[T](value T) string {
 fn main() {
 	println(('${f(3):05}').str() + ' ' + ('<${f(3):5}>').str() + ' ' + ('<${f(7):-4}>').str())
 	println(('${f(3):05}').str() + ' ' + ('<${f(4):5}>').str() + ' ' + ('${f(3):3}|${py2v_optional_text1(f(0))}').str())
-	println(('${py2v_optional_text1(f(3))} and ${py2v_optional_text1(f(0))}').str() + ' ' + ('<${py2v_optional_text1(f(3)):5}|${py2v_optional_text1(f(0)):-5}>').str())
+	println(('${py2v_optional_percent_int_text1(f(3))} and ${py2v_optional_text1(f(0))}').str() + ' ' + ('<${py2v_optional_text1(f(3)):5}|${py2v_optional_text1(f(0)):-5}>').str())
 	x := f(3)
 	b := box(4)
 	if x != none {

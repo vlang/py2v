@@ -189,7 +189,7 @@ fn main_func() {
 	].join(', ') + ')').str() + ' ' + (py2v_optional_text1({
 		'k': half(2)
 	})).str())
-	println(('${py2v_optional_text1(half(8))} and ${py2v_optional_repr1(later(1))}, ${py2v_optional_text1(half(4))}').str() + ' ' + ('${py2v_optional_repr1(later(0))}').str() + ' ' + ('${py2v_optional_text1(half(3))}').str())
+	println(('${py2v_optional_text1(half(8))} and ${py2v_optional_repr1(later(1))}, ${py2v_optional_percent_int_text1(half(4))}').str() + ' ' + ('${py2v_optional_repr1(later(0))}').str() + ' ' + ('${py2v_optional_text1(half(3))}').str())
 	println(('${py2v_optional_text1(half(7))} or ${py2v_optional_text1(later(1))}').str() + ' ' + ('${py2v_optional_text1(shelf.label)}').str())
 }
 
@@ -400,6 +400,17 @@ fn py2v_float_text1[T](value T) string {
 			return sign + digits + '0'.repeat(point - digits.len) + '.0'
 		}
 		return sign + digits[..point] + '.' + digits[point..]
+	} $else {
+		return value.str()
+	}
+}
+
+fn py2v_optional_percent_int_text1[T](value T) string {
+	$if T is $option {
+		if v := value { return v.str() }
+		flush_stdout()
+		eprintln('py2v unsupported: %d on None requires TypeError')
+		exit(1)
 	} $else {
 		return value.str()
 	}
