@@ -13,7 +13,7 @@ import ast
 
 import string_sites
 
-FUNCTIONS = ("combinations", "count")
+FUNCTIONS = ("combinations", "product", "count")
 API = "__py2v__.itertools_"
 _READERS = ("sum", "len", "min", "max", "list", "sorted")
 _SCALARS = ("int", "float", "str", "bool")
@@ -57,7 +57,13 @@ def _range_step_can_raise(pool):
 
 def _shape(name, call):
     """The iterables and the integer arguments of a call written as translated, or None."""
-    if any(isinstance(arg, ast.Starred) for arg in call.args) or call.keywords:
+    if any(isinstance(arg, ast.Starred) for arg in call.args):
+        return None
+    if name == "product":
+        if len(call.keywords) > 1 or any(kw.arg != "repeat" for kw in call.keywords):
+            return None
+        return call.args, [kw.value for kw in call.keywords]
+    if call.keywords:
         return None
     if name == "count":
         if len(call.args) > 2 or len(call.args) == 2 and _literal(call.args[1]) is None:
@@ -70,7 +76,25 @@ def _shape(name, call):
 
 def _arity(name, call):
     """The length of every tuple the call yields, where the source states it."""
+    if name == "product":
+        repeat = _literal(call.keywords[0].value) if call.keywords else 1
+        return None if repeat is None else repeat * len(call.args)
     return _literal(call.args[1])
+
+
+def _product_later_mutates(call):
+    """Whether an argument after a pool that is not a display could change it (a call other than
+    `len` or `range`, a field or index read, an assignment expression) before `product` copies it."""
+    unstable = False
+    for arg in call.args + [kw.value for kw in call.keywords]:
+        if unstable and any(isinstance(n, (ast.Call, ast.Attribute, ast.Subscript, ast.NamedExpr))
+                            and not (isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+                                     and n.func.id in ("len", "range") and _binding(n.func) is None)
+                            for n in ast.walk(arg)):
+            return True
+        if arg in call.args and not isinstance(arg, (ast.List, ast.Tuple, ast.Constant)):
+            unstable = True
+    return False
 
 
 class _Calls:
@@ -212,6 +236,9 @@ def candidates(tree, table):
             continue
         if name == "combinations" and (_combinations_later_mutates(call.args[0], call.args[1])
                                         or not exits and _range_step_can_raise(call.args[0])):
+            continue
+        if name == "product" and (_product_later_mutates(call) or not exits and any(
+                _range_step_can_raise(pool) for pool in call.args)):
             continue
         if name == "count":
             if not isinstance(loop, ast.For) or calls.underscore_escapes(loop):

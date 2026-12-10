@@ -17,6 +17,14 @@ fn (mut t VTranspiler) visit_itertools_call(node Call) string {
 		return 'py2v_unsupported_itertools_count()'
 	}
 	helper := t.runtime_helper(kind)
+	if kind == 'product' {
+		pools := node.args.map(t.itertools_pool(it))
+		repeat := if node.keywords.len > 0 { t.visit_expr(node.keywords[0].value) } else { '1' }
+		if pools.len == 0 {
+			return '${helper}([][]int{}, ${repeat})'
+		}
+		return '${helper}([${pools.join(', ')}], ${repeat})'
+	}
 	mut args := [t.itertools_pool(node.args[0])]
 	if node.args.len > 1 {
 		args << t.visit_expr(node.args[1])
@@ -100,6 +108,7 @@ fn itertools_helper_declaration(kind string, name string) string {
 	typ := name.split('_').map(it.capitalize()).join('')
 	code := match kind {
 		'combinations' { itertools_combinations }
+		'product' { itertools_product }
 		else { panic('py2v has no itertools helper ${kind}') }
 	}
 	return code.replace('{name}', name).replace('{type}', typ)
@@ -145,4 +154,52 @@ fn (mut c {type}[T]) next() ?[]T {
 	}
 	c.started = true
 	return c.indices.map(c.pool[it])
+}"
+
+const itertools_product = r"struct {type}[T] {
+	pools [][]T
+mut:
+	indices []int
+	started bool
+	done    bool
+}
+
+fn {name}[T](pools [][]T, repeat int) {type}[T] {
+	if repeat < 0 {
+		panic('ValueError: repeat argument cannot be negative')
+	}
+	mut copies := [][]T{}
+	for _ in 0 .. repeat {
+		for pool in pools {
+			copies << pool.clone()
+		}
+	}
+	return {type}[T]{
+		pools:   copies
+		indices: []int{len: copies.len}
+		done:    copies.any(it.len == 0)
+	}
+}
+
+fn (mut c {type}[T]) next() ?[]T {
+	if c.done {
+		return none
+	}
+	if c.started {
+		mut i := c.pools.len - 1
+		for i >= 0 {
+			c.indices[i]++
+			if c.indices[i] < c.pools[i].len {
+				break
+			}
+			c.indices[i] = 0
+			i--
+		}
+		if i < 0 {
+			c.done = true
+			return none
+		}
+	}
+	c.started = true
+	return []T{len: c.pools.len, init: c.pools[index][c.indices[index]]}
 }"

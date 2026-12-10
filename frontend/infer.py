@@ -1565,7 +1565,8 @@ class Analyzer:
         if itertools_name == "count":
             return self.iterator(p.int)
         if itertools_name:
-            item = p.join_all(self.element(t) for t in values[:1])
+            pools = values if itertools_name == "product" else values[:1]
+            item = p.join_all(self.element(t) for t in pools) if pools else p.int
             return self.iterator(p.add("tuple_of", elem=item))
         manifest = self.api_for_member(n.func, env)
         if manifest is not None and manifest["kind"] in ("function", "constructor", "method", "class"):
