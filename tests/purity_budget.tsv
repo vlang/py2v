@@ -17,7 +17,7 @@ builtin_exit.v	23
 builtin_frozenset.v	34
 builtin_frozenset_mutable_member.v	6
 builtin_name_escape.v	4
-char_name.v	1
+char_name_runtime.v	1
 class_text_record.v	2
 class_text_repr_call.v	1
 class_text_tuple_return.v	2

@@ -1,6 +1,9 @@
 module main
 
 fn show(first bool) {
+	s := if first { 'hello world' } else { 'big apple' }
+	println(s.to_lower().capitalize())
+	println(s.title())
 	fruit := if first { 'banana' } else { 'cherry' }
 	digits := if first { '123' } else { '12a' }
 	letters := if first { 'abc' } else { 'ab1' }
