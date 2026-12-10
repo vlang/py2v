@@ -69,7 +69,7 @@ fn py2v_uncaught_exception1(err IError) {
 
 fn main_func_py() ! {
 	s := 'hello world'
-	println(s.capitalize())
+	println(s.to_lower().capitalize())
 	println(s.title())
 	lines := 'one\ntwo\nthree'.split_into_lines()
 	println(lines)
