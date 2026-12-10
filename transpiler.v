@@ -11054,6 +11054,12 @@ fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type
 		helper := t.runtime_helper('native_map_pop')
 		return '${helper}(mut ${t.visit_expr(original.func.value)}, ${t.visit_expr(original.args[0])})'
 	}
+	if original.api == '__py2v__.any_value' && original.args.len == 1 {
+		// The file's alias of a runtime value: it carries the Python operators.
+		t.uses_any_operators = true
+		value := t.visit_expr(original.args[0])
+		return if value.starts_with('Any(') { value } else { 'Any(${value})' }
+	}
 	if original.api == '__py2v__.required_text' && original.args.len == 1 {
 		value := t.visit_expr(original.args[0])
 		return "(${value} or { panic('unreachable None after string narrowing') })"
@@ -12412,10 +12418,13 @@ fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type
 		vargs << t.typed_literal_arg(kw.value)
 	}
 
-	// Try builtin dispatch
-	result, handled := dispatch_builtin(mut t, fname, node, vargs)
-	if handled {
-		return result
+	// A program-defined function or variable shadows a Python builtin.
+	if !(node.func is Name && (fname in t.module_functions
+		|| t.is_bound_in_scope(fname))) {
+		result, handled := dispatch_builtin(mut t, fname, node, vargs)
+		if handled {
+			return result
+		}
 	}
 
 	// Handle append (which becomes <<)
@@ -14301,6 +14310,21 @@ pub fn (mut t VTranspiler) visit_formatted_value(node FormattedValue) string {
 	return "'${t.fmtval_segment(node)}'"
 }
 
+// Runtime values need recursive Python text, not V's sum-type debug text.
+fn (mut t VTranspiler) dynamic_text_value(value Expr) bool {
+	kind := t.infer_expr_type(value)
+	if kind in ['Any', 'pyrt.Value'] || t.is_any_field(value) {
+		return true
+	}
+	if value is Call && value.func is Attribute && value.func.value is Name {
+		owner := value.func.value as Name
+		method := value.func as Attribute
+		return owner.id == 'pyrt' && method.attr in ['item_at', 'getattr', 'plus',
+			'minus', 'times', 'over', 'floor_div', 'modulo', 'box']
+	}
+	return false
+}
+
 // fmtval_segment returns the inner interpolation text for one FormattedValue
 // node, to be embedded inside a surrounding single-quoted V string.
 fn (mut t VTranspiler) fmtval_segment(node FormattedValue) string {
@@ -14314,6 +14338,20 @@ fn (mut t VTranspiler) fmtval_segment(node FormattedValue) string {
 		WideSink.unapproved
 	}
 	mut expr := t.visit_expr_at(node.value, sink, '')
+	if t.dynamic_text_value(node.value) {
+		if node.format_spec != none {
+			return '\${${t.unsupported_site('dynamic_format_spec',
+				'Python formatting of a runtime Value needs a proven scalar type', '')}}'
+		}
+		if node.conversion == 97 {
+			t.add_using('pyrt')
+			return '\${pyrt.ascii(${expr})}'
+		}
+		if node.conversion == 114 {
+			t.add_using('pyrt')
+			return '\${pyrt.repr(${expr})}'
+		}
+	}
 	if node.format_spec == none {
 		if text := t.native_scalar_text(node.value, expr) {
 			expr = text
@@ -14618,6 +14656,11 @@ pub fn (mut t VTranspiler) visit_joined_str(node JoinedStr) string {
 				}
 			}
 			FormattedValue {
+				if val.format_spec != none && t.dynamic_text_value(val.value) {
+					inner += '\${${t.unsupported_site('dynamic_format_spec',
+						'Python formatting of a runtime Value needs a proven scalar type', '')}}'
+					continue
+				}
 				if spec := fstring_constant_spec(val) {
 					if spec.len > 0 && spec[spec.len - 1] in [`b`, `o`, `x`, `X`] {
 						inner += '\${${t.visit_radix_format(val.value, spec)}}'

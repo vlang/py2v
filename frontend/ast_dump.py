@@ -1993,7 +1993,8 @@ def _initializer_field_types(node: ast.ClassDef, declarations: Dict[str, str],
                 and "Any" not in types}
     init_fields = dict(_self_attribute_targets(initializer.body))
     node._unresolved_init_fields = [name for name in init_fields
-                                    if not declarations.get(name) and name not in inferred]
+                                    if not declarations.get(name) and name not in inferred
+                                    and name not in getattr(node, "_held_fields", ())]
     return inferred
 
 
@@ -6058,7 +6059,7 @@ def _runtime_call(name: str, args: List[ast.expr], like: ast.AST) -> ast.expr:
             ast.copy_location(part, like)
     result_types = {"length": "int", "truth": "bool", "truth_option": "bool", "instance_truth": "bool", "truth_length": "bool", "eq": "bool", "has": "bool", "is_none": "bool",
                     "str": "string", "object_identity": "int", "same_object": "bool",
-                    "to_int": "int", "to_exact_int": "int", "to_float": "float",
+                    "to_int": "int", "to_exact_int": "int", "to_float": "float", "to_exact_float": "float",
                     "to_str": "string", "type_name": "string", "to_bool": "bool", "elements": "list[Any]",
                     "unpack": "list[Any]"}
     call._runtime_annotation = result_types.get(name, "")
@@ -7114,6 +7115,13 @@ def _lower_dynamic_values(tree: ast.Module, table: Optional[symbols.SymbolTable]
             return all(choice_boxable(value) for value in values)
         return _truth_kind(node, facts) in ("int", "float", "str", "bool", "none", "bytes")
 
+    # The fields the backend declares `Any`, by each name that holds an instance of their class.
+    held_fields: Dict[int, Set[str]] = {}
+
+    def held_field(node: ast.AST) -> bool:
+        return (isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name)
+                and node.attr in held_fields.get(getattr(node.value, "_binding", None), ()))
+
     def dynamic(node: ast.AST) -> bool:
         if id(node) in empty_sets:
             return True
@@ -7129,7 +7137,7 @@ def _lower_dynamic_values(tree: ast.Module, table: Optional[symbols.SymbolTable]
                 and dynamic(node.func)):
             return True
         if isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Load):
-            return not getattr(node, "_api", "") and dynamic(node.value)
+            return not getattr(node, "_api", "") and (dynamic(node.value) or held_field(node))
         if isinstance(node, ast.IfExp):
             branches = (node.body, node.orelse)
             return any(dynamic(b) for b in branches) and all(choice_boxable(b) for b in branches)
@@ -7140,7 +7148,7 @@ def _lower_dynamic_values(tree: ast.Module, table: Optional[symbols.SymbolTable]
         if isinstance(node, ast.Subscript) and node.slice.step is None:
             return dynamic(node.value)
         if isinstance(node, ast.BinOp) and isinstance(
-                node.op, (ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Mod)):
+                node.op, (ast.Add, ast.Sub, ast.Mult, ast.Div, ast.FloorDiv, ast.Mod)):
             return dynamic(node.left) or dynamic(node.right)
         return False
 
@@ -7169,10 +7177,20 @@ def _lower_dynamic_values(tree: ast.Module, table: Optional[symbols.SymbolTable]
             binding_id = getattr(node.targets[0], "_binding", None)
             if binding_id is not None:
                 assigned.setdefault(binding_id, []).append(node.value)
+    # `x += v` binds x as `x = x + v` does: with its plain assignments, all of x's values.
+    augmented: Dict[int, List[ast.AugAssign]] = {}
+    for node in ast.walk(tree):
+        if (isinstance(node, ast.AugAssign) and isinstance(node.target, ast.Name) and isinstance(
+                node.op, (ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Mod))):
+            augmented.setdefault(getattr(node.target, "_binding", None), []).append(node)
     for binding in table.bindings:
         plain = len(assigned.get(binding.id, []))
         if binding.is_param or len(binding.sites) != plain:
             other_sites.add(binding.id)
+    mixed = {b: assigned[b] + [n.value for n in nodes] for b, nodes in augmented.items()
+             if b in assigned and not table.bindings[b].is_param
+             and not any(_is_display(v) for v in assigned[b] + [n.value for n in nodes])
+             and len(table.bindings[b].sites) == len(assigned[b]) + len(nodes)}
     # The variable of a loop over a value of unknown type is one too.
     loop_targets = []
     for node in ast.walk(tree):
@@ -7203,6 +7221,71 @@ def _lower_dynamic_values(tree: ast.Module, table: Optional[symbols.SymbolTable]
             type_id = getattr(node, "_type", None)
         return type_id is not None and facts.types[type_id]["k"] in ("int", "float", "str", "bool")
 
+    def holdable(node: ast.AST) -> bool:
+        # a new list, None, a plain value or a runtime value: boxing it loses no alias
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mult) and isinstance(node.left, ast.List):
+            return holdable(node.left) and boxable(node.right) and not _is_display(node.right)
+        if isinstance(node, ast.List):
+            return _is_display(node) and all(holdable(e) for e in node.elts)
+        return dynamic(node) or boxable(node) and not _is_display(node)
+
+    # A field with no declared or proven type is the backend's `Any`: `_class_field_types`
+    # decides, and the backend reads the same declarations. It is a runtime value when
+    # everything the file assigns to an attribute of its name or to an item of one, on any
+    # object, is one the runtime can hold; a field given an object of this file, or an
+    # existing list, keeps its emission, and so does a list whose identity the backend
+    # keeps in a `pyrt.ListRef`.
+    stores: Dict[str, List[Optional[ast.expr]]] = {}
+    assigned_fields: Set[int] = set()
+    for stmt in ast.walk(tree):
+        target = (stmt.targets[0] if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1
+                  else getattr(stmt, "target", None))
+        while isinstance(target, ast.Subscript):
+            target = target.value
+        if isinstance(target, ast.Attribute):
+            assigned_fields.add(id(target))
+            stores.setdefault(target.attr, []).append(getattr(stmt, "value", None))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and (getattr(node, "_ref_vtype", "") or not (
+                isinstance(node.ctx, ast.Load) or id(node) in assigned_fields)):
+            stores.setdefault(node.attr, []).append(None)
+    slots = _collect_slots_by_class(tree)
+    _class_field_types(tree, slots)
+    classes = [n for n in ast.walk(tree) if isinstance(n, ast.ClassDef)]
+    inherited = {base.id for cls in classes for base in cls.bases if isinstance(base, ast.Name)}
+    for cls in classes:
+        declared = _extract_class_declarations(cls, slots)
+        declared.update(cls._initializer_field_types)
+        # what a class hierarchy shares keeps its emission, and so does a class with a method
+        # refused for the identity of a list
+        alone = not cls.bases and cls.name not in inherited and not any(
+            getattr(n, "_list_identity_error", "") for n in ast.walk(cls))
+        receivers = {getattr(fn.args.args[0], "_binding", None) for fn in cls.body
+                     if isinstance(fn, ast.FunctionDef) and fn.args.args and not any(
+                         getattr(d, "id", "") in ("staticmethod", "classmethod")
+                         for d in fn.decorator_list)}
+        cls._held_fields = {name for name, typ in declared.items()
+                            if alone and not typ and name in stores}
+        held_fields.update((receiver, cls._held_fields) for receiver in receivers)
+        # so is a name declared as the class, and a name bound once, to a call of it
+        for b in facts.bindings:
+            declared_as = facts.types[b["declared"]] if b["declared"] is not None else {}
+            if (declared_as.get("k") == "instance"
+                    and declared_as.get("class_binding", -1) == getattr(cls, "_binding", None)):
+                held_fields[b["id"]] = cls._held_fields
+        for binding_id, values in assigned.items():
+            made = values[0].func if isinstance(values[0], ast.Call) else None
+            if (binding_id not in other_sites and len(values) == 1 and isinstance(made, ast.Name)
+                    and getattr(made, "_binding", None) == getattr(cls, "_binding", -1)
+                    and not table.bindings[made._binding].rebound):
+                held_fields[binding_id] = cls._held_fields
+        while True:
+            lost = {name for name in cls._held_fields
+                    if not all(v is not None and holdable(v) for v in stores[name])}
+            if not lost:
+                break
+            cls._held_fields -= lost
+
     while True:
         # every value dynamic, or at least one and the others of a plain type (boxed where
         # they are assigned)
@@ -7210,6 +7293,9 @@ def _lower_dynamic_values(tree: ast.Module, table: Optional[symbols.SymbolTable]
                  if b not in dynamic_bindings and b not in other_sites
                  and any(dynamic(v) for v in values)
                  and all(dynamic(v) or boxable(v) for v in values)}
+        grown |= {b for b, values in mixed.items()
+                  if b not in dynamic_bindings and any(dynamic(v) for v in values)
+                  and all(dynamic(v) or boxable(v) for v in values)}
         grown |= {b for b, iterable in loop_targets
                   if b not in dynamic_bindings and (dynamic(iterable) or any_list(iterable))}
         for node, bindings in unpackings:
@@ -7238,12 +7324,19 @@ def _lower_dynamic_values(tree: ast.Module, table: Optional[symbols.SymbolTable]
                              isinstance(v, ast.ListComp) and dynamic(v.elt) for v in values)}
     any_lists |= _declare_block_locals(tree, table, facts, dynamic_bindings, runtime_lists)
 
+    # Names the code declares `int`, `float`, `str` or `bool`: V declares them so, whatever
+    # inference makes of the values they are given.
+    declared_plain = {b["id"] for b in facts.bindings if b["declared"] is not None
+                      and infer.structural_type(facts.types, b["declared"])["k"] in (
+                          "int", "float", "str", "bool")}
+
     def known(node: ast.AST) -> bool:
         type_id = getattr(node, "_assumed", None)
         if type_id is None:
             type_id = getattr(node, "_type", None)
         return (type_id is not None and facts.types[type_id]["k"] in (
-            "int", "float", "str", "bool", "list", "dict", "none")) or runtime_instance(node)
+            "int", "float", "str", "bool", "list", "dict", "none")) or runtime_instance(node) or (
+            isinstance(node, ast.Name) and getattr(node, "_binding", None) in declared_plain)
 
     def runtime_instance(node: ast.AST) -> bool:
         named = getattr(node, "_api_returns", "")
@@ -7280,6 +7373,33 @@ def _lower_dynamic_values(tree: ast.Module, table: Optional[symbols.SymbolTable]
     def runtime_result(node: ast.AST) -> bool:
         return (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
                 and isinstance(node.func.value, ast.Name) and node.func.value.id == "pyrt")
+
+    # A runtime value put where the code declares `int` or `str` is converted there: Python's
+    # value when it is one, the runtime's TypeError when it is not (a bool is not taken as
+    # an int, since it prints as True or False). Lists declared `list[int]` or `list[str]`.
+    sinks = {"int": "to_exact_int", "str": "to_str", "float": "to_exact_float", "bool": "to_bool"}
+    list_sinks: Dict[int, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.arg, ast.AnnAssign)) and node.annotation is not None:
+            owner = node if isinstance(node, ast.arg) else node.target
+            text = _unparse_expr(node.annotation).replace("List[", "list[")
+            for element, converter in sinks.items():
+                if text == f"list[{element}]" and getattr(owner, "_binding", None) is not None:
+                    list_sinks[owner._binding] = converter
+
+    def converted(value: ast.expr, converter: str) -> ast.expr:
+        result = _runtime_call(converter, [value], value)
+        result._dynamic = False
+        return result
+
+    # Locals V declares from a runtime call are `pyrt.Value`, which has none of the
+    # operators of the file's `Any`.
+    value_locals: Set[int] = set()
+    declared_locals: Set[int] = set()
+
+    def valued(node: ast.AST) -> bool:
+        return runtime_result(node) or (isinstance(node, ast.Name)
+                                        and getattr(node, "_binding", None) in value_locals)
 
     def fresh_boxable(node: ast.expr) -> bool:
         # Boxing a native mutable container copies it. Only new displays, immutable leaves,
@@ -7395,6 +7515,8 @@ def _lower_dynamic_values(tree: ast.Module, table: Optional[symbols.SymbolTable]
                 if path:
                     return self.external_value(path, node)
             self.generic_visit(node)
+            if isinstance(node.ctx, ast.Load) and held_field(node):
+                node._runtime_annotation = "Any"  # the backend's declared type of the field
             if (isinstance(node.ctx, ast.Load) and id(node) not in called_attributes
                     and dynamic(node.value) and not getattr(node, "_api", "")):
                 name = ast.copy_location(ast.Constant(value=node.attr), node)
@@ -7471,11 +7593,25 @@ def _lower_dynamic_values(tree: ast.Module, table: Optional[symbols.SymbolTable]
                 return [saved, ast.copy_location(ast.Expr(value=call), node)]
             if id(node) in unpack_nodes:
                 node.value = unpack(node.value, target)
+                value_locals.update(getattr(e, "_binding", None) for e in target.elts)
+            if held_field(target) and not dynamic(node.value):
+                # V makes the field's `Any` of a number or text itself, not of None or a list
+                if isinstance(node.value, ast.BinOp) and isinstance(node.value.left, ast.List):
+                    node.value.left.elts = [_deep_box(e) for e in node.value.left.elts]
+                    node.value = _runtime_call("box", [node.value], node.value)
+                elif isinstance(node.value, ast.List) or (
+                        isinstance(node.value, ast.Constant) and node.value.value is None):
+                    node.value = _deep_box(node.value)
             if (target is not None and isinstance(target, ast.Name)
                     and getattr(target, "_binding", None) in dynamic_bindings
                     and not dynamic(node.value) and boxable(node.value)):
                 # a plain value given to a name that holds values of unknown type
                 node.value = _deep_box(node.value)
+            binding_id = getattr(target, "_binding", None) if isinstance(target, ast.Name) else None
+            if binding_id in dynamic_bindings and binding_id not in declared_locals:
+                declared_locals.add(binding_id)
+                if runtime_result(node.value):
+                    value_locals.add(binding_id)
             if not stores:
                 return node
             item = node.value
@@ -7484,10 +7620,30 @@ def _lower_dynamic_values(tree: ast.Module, table: Optional[symbols.SymbolTable]
             call = _runtime_call("set_index", [target.value, boxed(target.slice), item], node)
             return ast.copy_location(ast.Expr(value=call), node)
 
+        def visit_FormattedValue(self, node: ast.FormattedValue) -> ast.AST:
+            self.generic_visit(node)
+            if dynamic(node.value) and node.format_spec is None and node.conversion in (-1, 115):
+                # `{x}` is Python's text of a runtime value, as `str(x)` and `print(x)` are
+                node.value = _runtime_call("str", [node.value], node.value)
+            return node
+
+        def visit_AugAssign(self, node: ast.AugAssign) -> ast.AST:
+            binding_id = getattr(node.target, "_binding", None)
+            if not ((binding_id in mixed and binding_id in dynamic_bindings) or (
+                    held_field(node.target) and not _is_display(node.value)
+                    and isinstance(node.op, (ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Mod)))):
+                return self.generic_visit(node)
+            # the runtime's arithmetic on a local or field that holds runtime values (a list
+            # written out would grow the list in place, which the runtime's `+` does not)
+            read = copy.deepcopy(node.target)
+            read.ctx = ast.Load()
+            value = ast.copy_location(ast.BinOp(left=read, op=node.op, right=node.value), node)
+            return self.visit(ast.copy_location(ast.Assign(targets=[node.target], value=value), node))
+
         def visit_BinOp(self, node: ast.BinOp) -> ast.AST:
             was_dynamic = dynamic(node)
             self.generic_visit(node)
-            if isinstance(node.op, (ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Mod)):
+            if isinstance(node.op, (ast.Add, ast.Sub, ast.Mult, ast.Div, ast.FloorDiv, ast.Mod)):
                 if dynamic(node.left) and known(node.right):
                     node.right = boxed(node.right)
                     node._dynamic = True
@@ -7497,9 +7653,10 @@ def _lower_dynamic_values(tree: ast.Module, table: Optional[symbols.SymbolTable]
             if was_dynamic:
                 node._dynamic = True
             arithmetic = {ast.Add: "plus", ast.Sub: "minus", ast.Mult: "times",
-                          ast.Div: "over", ast.Mod: "modulo"}.get(type(node.op))
+                          ast.Div: "over", ast.FloorDiv: "floor_div",
+                          ast.Mod: "modulo"}.get(type(node.op))
             if (arithmetic and getattr(node, "_dynamic", False)
-                    and (runtime_result(node.left) or runtime_result(node.right))
+                    and (valued(node.left) or runtime_result(node.right))
                     and all(dynamic(side) for side in (node.left, node.right))):
                 # what a runtime call gives is not the file's `Any`, whose operators V
                 # would use: the runtime does the arithmetic
@@ -7565,6 +7722,10 @@ def _lower_dynamic_values(tree: ast.Module, table: Optional[symbols.SymbolTable]
             if isinstance(node.ops[0], (ast.Lt, ast.LtE, ast.Gt, ast.GtE)):
                 node.left = boxed(left)
                 node.comparators = [boxed(right)]
+                if valued(node.left):
+                    # V finds the ordering of the file's `Any`, not of the runtime's own type
+                    node.left = native_call("any_value", [node.left], node.left, "Any")
+                    node.left._dynamic = True
             return node
 
         def set_membership_aggregate(self, node: ast.Call) -> None:
@@ -7794,6 +7955,10 @@ def _lower_dynamic_values(tree: ast.Module, table: Optional[symbols.SymbolTable]
                                      and getattr(a.func, "_binding", None) in native_int_list_functions)
                                  else a for a in node.args]
             if (isinstance(node.func, ast.Attribute) and node.func.attr == "append"
+                    and len(node.args) == 1 and not node.keywords and dynamic(node.args[0])
+                    and getattr(node.func.value, "_binding", None) in list_sinks):
+                node.args = [converted(node.args[0], list_sinks[node.func.value._binding])]
+            if (isinstance(node.func, ast.Attribute) and node.func.attr == "append"
                     and any_list(node.func.value) and len(node.args) == 1
                     and not node.keywords and sequence(node.args[0])
                     and not dynamic(node.args[0])):
@@ -7826,6 +7991,10 @@ def _lower_dynamic_values(tree: ast.Module, table: Optional[symbols.SymbolTable]
 
         def visit_For(self, node: ast.For) -> ast.AST:
             set_order = _truth_kind(node.iter, facts) == "set"
+            if dynamic(node.iter) or id(node) in unpack_nodes:
+                # what `pyrt.elements` and `pyrt.unpack` give are `pyrt.Value`
+                value_locals.update(getattr(e, "_binding", None)
+                                    for e in getattr(node.target, "elts", [node.target]))
             self.generic_visit(node)
             if set_order:
                 node.iter = native_call("unsupported_set_iteration", [node.iter], node.iter, "")
@@ -7931,6 +8100,9 @@ def _lower_dynamic_values(tree: ast.Module, table: Optional[symbols.SymbolTable]
             if ret.value is not None and getattr(ret.value, "_dynamic", False):
                 ret.value = _runtime_call(convert, [ret.value], ret.value)
                 ret.value._dynamic = False
+            elif ret.value is not None and dynamic(ret.value) and _unparse_expr(fn.returns) in sinks:
+                # a name, an item or a field holding a runtime value
+                ret.value = converted(ret.value, sinks[_unparse_expr(fn.returns)])
 
 
 def _constant_display(node: ast.AST, constants: set) -> bool:

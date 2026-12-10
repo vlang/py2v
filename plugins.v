@@ -256,6 +256,27 @@ fn visit_print(mut t VTranspiler, node Call, args []string) (string, bool) {
 			parts << text
 			continue
 		}
+		// A new display holding runtime values needs Python's nested repr.
+		if arg is List {
+			elements := (arg as List).elts
+			if elements.any(t.dynamic_text_value(it)) {
+				t.add_using('pyrt')
+				parts << 'pyrt.str(pyrt.box(${arg_str}))'
+				continue
+			}
+		}
+		if arg is Tuple {
+			elements := (arg as Tuple).elts
+			if elements.any(t.dynamic_text_value(it)) {
+				t.add_using('pyrt')
+				mut items := []string{}
+				for element in elements {
+					items << 'pyrt.box(${t.visit_expr(element)})'
+				}
+				parts << 'pyrt.str(pyrt.tuple_of(${items.join(', ')}))'
+				continue
+			}
+		}
 		// Names holding boxed tuple lists need Python repr just like direct comprehensions.
 		if arg is Name && t.var_types[(arg as Name).id] == '[]pyrt.Value' {
 			t.add_using('pyrt')
@@ -500,7 +521,28 @@ fn (mut t VTranspiler) native_scalar_text(expr Expr, code string) ?string {
 	if get_expr_annotation(expr) in ['tuple[int, ...]', 'tuple[int, Ellipsis]'] {
 		return '${t.runtime_helper('int_tuple_text')}(${code})'
 	}
+	// A value this file declares `Any`, or a list of them, has Python's text from the runtime:
+	// V's own text of the sum type is `Any(Value(5))`.
+	if !code.starts_with('pyrt.') && (typ == 'Any' || t.is_any_field(expr)) {
+		t.add_using('pyrt')
+		return 'pyrt.str(${code})'
+	}
+	if typ in ['[]Any', '[]pyrt.Value'] {
+		t.add_using('pyrt')
+		return 'pyrt.str(pyrt.box(${code}))'
+	}
 	return none
+}
+
+// is_any_field tells whether expr reads a struct field that this file declares `Any`.
+fn (mut t VTranspiler) is_any_field(expr Expr) bool {
+	if expr is Attribute {
+		owner := t.infer_expr_type(expr.value).trim_left('&?')
+		if field := t.class_field_types[owner][expr.attr] {
+			return field[1] == 'Any'
+		}
+	}
+	return false
 }
 
 fn is_simple_identifier(s string) bool {

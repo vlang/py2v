@@ -123,6 +123,11 @@ fn percent_integer(value i64, base int, uppercase bool) string {
     return if result == '' { '0' } else { result }
 }
 
+// ascii is the Python !a conversion, escaping non-ASCII code points in repr.
+pub fn ascii(value Value) string {
+	return percent_ascii(value)
+}
+
 fn percent_ascii(value Value) string {
     mut out := ''
     for part in utf8_parts(repr(value)) {
