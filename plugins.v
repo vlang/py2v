@@ -255,8 +255,9 @@ fn visit_print(mut t VTranspiler, node Call, args []string) (string, bool) {
 			parts << bool_to_python_str(arg_str)
 			continue
 		}
-		// the runtime's generic box takes such a display as a list of the values it compares
-		if t.leads_with_comparison(arg) {
+		// the runtime's generic box takes such a display as a list of the values it compares,
+		// and V holds a tuple or a set of bools as an array, which the list text below would show
+		if t.leads_with_comparison(arg) || arg.loc.bool_text in ['tuple', 'set'] {
 			if text := t.bool_container_text(arg, arg_str) {
 				parts << text
 				continue
@@ -596,18 +597,31 @@ fn (mut t VTranspiler) native_scalar_text(expr Expr, code string) ?string {
 	return none
 }
 
-// bool_container_text gives Python's text of a list or dict that holds bools, which V's own text
-// shows as `true` and `false`, by the type the file declares; none for any other value.
+// bool_container_text gives Python's text of a list, dict, tuple or set that holds bools, which
+// V's own text shows as `true` and `false`, by the type the file declares; none for any other value.
 fn (mut t VTranspiler) bool_container_text(expr Expr, code string) ?string {
 	shape := expr.loc.bool_text
 	if shape == '' {
 		return none
+	}
+	// a NamedTuple's or a dataclass's tuple field is held as runtime values
+	if shape == 'tuple' && expr is Attribute
+		&& t.optional_display_emitted_type(expr) == '[]Any' {
+		t.add_using('pyrt')
+		return '${t.runtime_helper('runtime_tuple_text')}(${code})'
 	}
 	// a value V holds as a runtime value has the runtime's own text
 	typ := t.infer_expr_type(expr)
 	words := typ.split_any('[]&?')
 	if 'Any' in words || words.any(it.starts_with('pyrt.')) {
 		return none
+	}
+	if shape in ['tuple', 'set'] {
+		// a tuple a function returns is several V values, which no helper takes
+		if typ.starts_with('(') {
+			return none
+		}
+		return '${t.runtime_helper('bool_${shape}_text')}(${code})'
 	}
 	// in a generic call V types a display whose first item compares two values as a list of
 	// those values (`[a > b]` as `[]int`), so the display's own type is given

@@ -11,7 +11,7 @@ pub:
 	// declares: `plain` (lists and dicts), `bytes`, `int_tuple` or `other`.
 	text_shape string
 	// bool_text tells how Python shows a container of bools that V shows with `true`:
-	// `list` (lists and dicts of bools and ints) or `list_str` (strs among them).
+	// `list` (lists and dicts of bools and ints), `list_str` (strs among them), `tuple` or `set`.
 	bool_text string
 }
 

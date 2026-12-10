@@ -1614,6 +1614,30 @@ fn (mut t VTranspiler) runtime_helper_declaration(kind string) string {
 	}
 }".replace_each(['NAME', name, 'QUOTED', t.runtime_helper_name('quoted_text')])
 		}
+		'runtime_tuple_text' {
+			"fn ${name}[T](values []T) string {
+	mut items := []string{cap: values.len}
+	for item in values {
+		items << pyrt.repr(pyrt.box(item))
+	}
+	trailing := if items.len == 1 { ',' } else { '' }
+	return '(' + items.join(', ') + trailing + ')'
+}"
+		}
+		'bool_tuple_text' {
+			"fn ${name}(values []bool) string {
+	items := values.map(if it { 'True' } else { 'False' })
+	trailing := if items.len == 1 { ',' } else { '' }
+	return '(' + items.join(', ') + trailing + ')'
+}"
+		}
+		'bool_set_text' {
+			// Python orders a set of bools by their hashes, False before True
+			"fn ${name}(values []bool) string {
+	items := [false, true].filter(it in values).map(if it { 'True' } else { 'False' })
+	return if items.len == 0 { 'set()' } else { '{' + items.join(', ') + '}' }
+}"
+		}
 		'int_tuple_text' {
 			'fn ${name}[T](values T) string {\n' + r"
 	mut items := []string{cap: values.len}
@@ -10253,7 +10277,12 @@ pub fn (mut t VTranspiler) visit_binop(node BinOp) string {
 						if fmt_str == '%x' { return '${as_receiver(right)}.hex()' }
 						return t.refuse_wide('percent format for an unsigned value: ${fmt_str}')
 					}
-					values << t.percent_text(*node.right, right, specs[0] or { '' })
+					// Python formats each item of a tuple, not the tuple
+					values << if node.right.loc.bool_text == 'tuple' {
+						right
+					} else {
+						t.percent_text(*node.right, right, specs[0] or { '' })
+					}
 					value_types << t.infer_expr_type(node.right)
 				}
 				if percent_repr_lost(fmt_str, value_types) {
@@ -14968,7 +14997,7 @@ fn (mut t VTranspiler) fmtval_segment(node FormattedValue) string {
 			expr = text
 		} else if text := t.native_scalar_text(node.value, expr) {
 			expr = text
-		} else if node.conversion != int(`a`) || node.value.loc.bool_text == 'list' {
+		} else if node.conversion != int(`a`) || node.value.loc.bool_text != 'list_str' {
 			// ascii() escapes what a str shows beyond ASCII
 			expr = t.bool_container_text(node.value, expr) or { expr }
 		}

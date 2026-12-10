@@ -14,6 +14,7 @@ argparse_untyped_namespace.v	5
 augassign_side_effects.v	14
 bool_text_dict_strs.v	1
 bool_text_lists.v	1
+bool_text_tuples_sets.v	2
 boxed_map_block_local.v	9
 builtin_exit.v	23
 builtin_frozenset.v	34

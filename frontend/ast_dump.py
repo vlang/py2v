@@ -89,11 +89,17 @@ class AnalysisContext:
     def bool_text(self, node: ast.AST) -> str:
         """How Python shows a container of bools, by the type the file declares, where V shows
         `true` and `false`: "list" for lists and dicts of bools and ints, "list_str" with strs
-        among them; "" for any other value."""
+        among them, "tuple" or "set" for one of bools only; "" for any other value."""
         type_id = getattr(node, "_represented", None)
         if self.facts is None or type_id is None:
             return ""
         types, kinds, pending = self.facts.types, [], [type_id]
+        top = types[type_id]
+        if top["k"] in ("tuple", "tuple_of", "set"):
+            items = top["elems"] if top["k"] == "tuple" else [top["elem"]]
+            if items and all(types[item]["k"] == "bool" for item in items):
+                return "set" if top["k"] == "set" else "tuple"
+            return ""
         while pending:
             entry = types[pending.pop()]
             kinds.append(entry["k"])
