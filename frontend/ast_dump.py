@@ -2723,6 +2723,8 @@ def _node_to_dict(node: ast.AST, mutable_vars: Set[str],
         result["comparators"] = [_node_to_dict(c, mutable_vars, redefined, ctx) for c in node.comparators]
         if getattr(node, "_truth_test", False):
             result["truth_test"] = True
+        if getattr(node, "_same_object", False):
+            result["same_object"] = True
 
     elif isinstance(node, ast.Call):
         result["func"] = _node_to_dict(node.func, mutable_vars, redefined, ctx)
@@ -10032,6 +10034,247 @@ def _unquote_annotations(tree: ast.Module, table: Optional[symbols.SymbolTable])
             node.annotation = unquoted(node.annotation)
 
 
+def _declare_optional_references(tree: ast.Module, table: symbols.SymbolTable) -> bool:
+    """Values that hold an object of one class of this file or None, as annotations, constructor calls and
+    plain writes show: declared before a local's first binding, read with Python's AttributeError."""
+    classes: Dict[str, Optional[ast.ClassDef]] = {}
+    for cls in ast.walk(tree):
+        if isinstance(cls, ast.ClassDef):
+            classes[cls.name] = None if cls.name in classes else cls
+    Kind = Optional[Tuple[str, bool]]  # the class, and whether the value may be None
+    caught = any(type(node).__name__ in ("Try", "TryStar", "With", "AsyncWith") for node in ast.walk(tree))  # may catch AttributeError
+    def is_none(node: Optional[ast.AST]) -> bool:
+        return isinstance(node, ast.Constant) and node.value is None
+    def bound(node: Optional[ast.AST]) -> Optional[int]:
+        return getattr(node, "_binding", None)
+    def single(stmt: ast.AST) -> Optional[ast.expr]:
+        return stmt.targets[0] if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 else None
+    def declared(annotation: Optional[ast.AST]) -> Kind:
+        optional = False
+        if isinstance(annotation, ast.BinOp) and isinstance(annotation.op, ast.BitOr):
+            sides = [side for side in (annotation.left, annotation.right) if not is_none(side)]
+            annotation, optional = sides[0] if len(sides) == 1 else None, len(sides) < 2
+        elif isinstance(annotation, ast.Subscript) and _unparse_expr(annotation.value).split(".")[-1] == "Optional":
+            annotation, optional = annotation.slice, True
+        if isinstance(annotation, ast.Name) and classes.get(annotation.id) is not None:
+            return annotation.id, optional
+        return None
+    names: Dict[Optional[int], Kind] = {}  # by binding: parameters, annotated names, loop targets
+    items: Dict[Optional[int], Kind] = {}  # by binding: the elements of a declared list
+    local: Dict[Optional[int], Kind] = {}  # by binding: other names, as all their bindings show
+    fields: Dict[Tuple[str, str], Kind] = {}  # by class and attribute
+    results: Dict[Any, Kind] = {}  # by function binding, by class and method, and by definition
+    takes: Dict[Any, List[Kind]] = {}  # by function binding, or by class and method: its parameters
+    values: Dict[Optional[int], List[ast.Assign]] = {}  # by binding: its plain assignments
+    notes: List[ast.AnnAssign] = []
+    for owner in ast.walk(tree):
+        method = isinstance(owner, ast.ClassDef)
+        for node in ast.iter_child_nodes(owner):
+            if isinstance(node, ast.FunctionDef):
+                params = node.args.posonlyargs + node.args.args
+                for param in params + node.args.kwonlyargs:
+                    names[bound(param)] = declared(param.annotation)
+                if not node.decorator_list:
+                    key = (owner.name, node.name) if method else bound(node)
+                    results[key] = results[node] = declared(node.returns)
+                    takes[key] = [names[bound(param)] for param in params[method:]]
+                    if method and params and params[0].annotation is None:
+                        names[bound(params[0])] = (owner.name, False)
+            elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+                names[bound(node.target)] = declared(node.annotation)
+                if method:
+                    fields[owner.name, node.target.id] = declared(node.annotation)
+                if isinstance(node.annotation, ast.Subscript) and _unparse_expr(node.annotation.value) == "list":
+                    items[bound(node.target)] = declared(node.annotation.slice)
+            elif isinstance(node, ast.AnnAssign):
+                notes.append(node)
+            elif (isinstance(node, ast.For) and bound(node.target) is not None
+                  and len(table.bindings[bound(node.target)].sites) == 1):
+                names[bound(node.target)] = items.get(bound(node.iter))
+            elif isinstance(single(node), ast.Name):
+                values.setdefault(bound(single(node)), []).append(node)
+    for table_of in (names, items, results, takes, values):
+        table_of.pop(None, None)
+    def kind(node: Optional[ast.AST]) -> Kind:
+        if is_none(node):
+            return "", True
+        if isinstance(node, ast.Name):
+            return names[bound(node)] if bound(node) in names else local.get(bound(node))
+        if isinstance(node, ast.Attribute):
+            owner = kind(node.value)
+            return fields.get((owner[0], node.attr)) if owner else None
+        if isinstance(node, ast.Subscript) and not isinstance(node.slice, ast.Slice):
+            return items.get(bound(node.value))
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+            own = (cls := classes.get(node.func.id)) is not None and bound(cls) == bound(node.func)
+            return (node.func.id, False) if own else results.get(bound(node.func))
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            owner = kind(node.func.value)
+            return results.get((owner[0], node.func.attr)) if owner else None
+        return None
+    def holds(stmts: List[ast.Assign], name: str) -> bool:
+        return all((k := kind(stmt.value)) and k[0] in ("", name) for stmt in stmts)
+    def shown(stmts: List[ast.Assign]) -> Set[str]:
+        return {k[0] for stmt in stmts if (k := kind(stmt.value)) and k[0]}
+    for note in notes:
+        owner = kind(getattr(note.target, "value", None))
+        if owner and isinstance(note.target, ast.Attribute):
+            fields[owner[0], note.target.attr] = declared(note.annotation)
+    free = {binding: stmts for binding, stmts in values.items()
+            if binding not in names and len(table.bindings[binding].sites) == len(stmts)}
+    # Classes with a field of their own class: the backend holds these by reference.
+    references = {owner for (owner, _), k in fields.items() if k and k[0] == owner}
+    def held(node: ast.AST) -> str:
+        """The reference class of a value that may be None, or an empty string."""
+        return k[0] if (k := kind(node)) and k[1] and k[0] in references else ""
+    def plain(node: ast.AST) -> bool:
+        """An optional reference to an object without truth hooks: true unless it is None."""
+        cls = classes.get(held(node))
+        return cls is not None and not cls.bases and not any(
+            getattr(n, "name", getattr(n, "id", "")) in ("__bool__", "__len__") for n in ast.walk(cls))
+    def path(node: Optional[ast.AST]) -> Tuple[Any, ...]:
+        """The binding of a name and the attributes read from it, `a.b.c`; empty for anything else."""
+        if isinstance(node, ast.Attribute) and (owner := path(node.value)):
+            return owner + (node.attr,)
+        return (bound(node),) if isinstance(node, ast.Name) and bound(node) is not None else ()
+    def tested(test: ast.expr, present: bool) -> Tuple[Any, ...]:
+        """The path `test` shows to hold an object (None, if not `present`), as V narrows it too."""
+        if (isinstance(test, ast.Compare) and len(test.ops) == 1 and is_none(test.comparators[0])
+                and isinstance(test.ops[0], ast.IsNot if present else ast.Is)):
+            test = test.left
+        elif not (present and plain(test)):
+            return ()
+        b = table.bindings[p[0]] if (p := path(test)) else None
+        return p if b and not (b.rebound and (b.declared_global or b.declared_nonlocal)) else ()
+    known: Set[int] = set()  # values V proves itself: a path under its own None test
+    def prove(test: ast.expr, present: bool, region: List[ast.AST]) -> None:
+        """Up to the first statement that binds the name or sets an attribute of the path."""
+        p = tested(test, present)
+        for root in region if p else []:
+            stores = [n for n in ast.walk(root) if not isinstance(getattr(n, "ctx", None), ast.Load)
+                      and (bound(n) == p[0] or getattr(n, "attr", None) in p[1:])]
+            if stores in ([], [single(root)]):
+                known.update(id(n) for n in ast.walk(root) if path(n) == p)
+            if stores:
+                break
+    # Suppose the one class the writes of a name show, then drop each that one of its writes refutes.
+    changed = True
+    while changed:
+        changed = False
+        for binding, stmts in free.items():
+            if binding not in local and len(found := shown(stmts)) == 1:
+                local[binding], changed = (found.pop(), True), True
+    while refuted := [b for b, k in local.items() if not holds(free[b], k[0])]:
+        for binding in refuted:
+            del local[binding]
+    for binding, k in local.items():  # outside a function, V types a name by its first value
+        writes = free[binding] if table.scopes[table.bindings[binding].scope].kind == "function" else [min(free[binding], key=lambda s: (s.lineno, s.col_offset))]
+        local[binding] = (k[0], any(kind(stmt.value)[1] for stmt in writes))
+    parents = {id(child): node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.If, ast.While, ast.IfExp)):
+            prove(node.test, True, node.body if isinstance(node, ast.stmt) else [node.body])
+        for block in (getattr(node, "body", None), getattr(node, "orelse", None)):
+            for at, stmt in enumerate(block if isinstance(block, list) else []):
+                if isinstance(stmt, ast.If) and not stmt.orelse and isinstance(stmt.body[-1], ast.Return):
+                    prove(stmt.test, False, block[at + 1:])
+    # An owner is a class V copies that names or holds a reference class or owner. A file is left as written unless every
+    # owner object stays in one place: an attribute through it, a new one bound or returned, or alone in a call for its class.
+    owners: Set[str] = set()
+    while more := {name for name, cls in classes.items() if cls and name not in references | owners and (references | owners) & (
+            {getattr(n, "id", "") for n in ast.walk(cls)} | {k[0] for (o, _), k in fields.items() if o == name and k})}:
+        owners |= more
+    for node in ast.walk(tree) if owners else []:
+        k, at = kind(node), parents.get(id(node))
+        if not (k and k[0] in owners) or isinstance(getattr(node, "ctx", None), (ast.Store, ast.Del)):
+            continue
+        b = table.bindings[bound(node)] if isinstance(node, ast.Name) else None
+        made = isinstance(node, ast.Call) or bound(node) in local and table.scopes[b.scope].kind == "function"
+        if isinstance(up := at, ast.Return):
+            while not isinstance(at, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                at = parents[id(at)]
+            safe = made and (results.get(at) or ("",))[0] == k[0]
+        elif isinstance(up, ast.Call) and node in up.args:
+            callee = getattr(up.func, "attr", None) and ((kind(up.func.value) or ("",))[0], up.func.attr)
+            want = (takes.get(callee or bound(up.func), []) + [None] * len(up.args))[up.args.index(node)]
+            safe = (bool(want) and want[0] == k[0] and not any(isinstance(a, ast.Starred) for a in up.args)
+                    and sum((kind(x) or ("",))[0] in owners for x in [*up.args, getattr(up.func, "value", None)]) == 1)
+        else:
+            to = bound(single(up) or isinstance(up, ast.AnnAssign) and up.target)
+            safe = isinstance(up, ast.Attribute) or (
+                isinstance(node, ast.Call) and (names.get(to) or local.get(to) or ("",))[0] == k[0]
+                and not table.bindings[to].is_param and table.scopes[table.bindings[to].scope].kind != "class")
+        if not safe or b and b.captured:
+            return False
+    def narrows(node: ast.AST) -> bool:
+        """A None test of a field in a condition, or in `and`/`or`: V narrows it, to the end of its function."""
+        field: Optional[ast.AST] = node
+        if isinstance(node, ast.Compare):  # `x.f is None`, `None is not x.f`, `x.f == None`
+            sides = [node.left, *node.comparators]
+            field = next((s for s in sides if not is_none(s)), None) if len(sides) == 2 and any(map(is_none, sides)) else None
+        if not (isinstance(field, ast.Attribute) and held(field)):
+            return False
+        up = parents.get(id(node))
+        while isinstance(up, ast.UnaryOp) and isinstance(up.op, ast.Not):
+            node, up = up, parents.get(id(up))
+        if isinstance(up, ast.BoolOp):  # except `x or y`, which reads `x` right after its test
+            return not (isinstance(up.op, ast.Or) and len(up.values) == 2 and up.values[0] is node is field)
+        return node in (getattr(up, "test", None), getattr(up, "guard", None), *getattr(up, "ifs", []))
+    if any(narrows(node) for node in ast.walk(tree)):
+        return False  # left as written: V would read a field that another name or a call has set to None
+    # A local bound more than once that may be None is declared before V takes its first value's type.
+    for scope in table.scopes:
+        body = getattr(scope._node, "body", None) if scope.kind == "function" else None
+        for stmt in list(body) if isinstance(body, list) else []:
+            binding = bound(single(stmt))
+            k = local.get(binding)
+            if (k and k[1] and k[0] in references and len(free[binding]) > 1
+                    and table.bindings[binding].scope == scope.id
+                    and stmt is min(free[binding], key=lambda s: (s.lineno, s.col_offset))):
+                union = ast.BinOp(left=ast.Name(id=k[0], ctx=ast.Load()), op=ast.BitOr(), right=ast.Constant(value=None))
+                note = ast.fix_missing_locations(ast.copy_location(ast.AnnAssign(target=ast.Name(
+                    id=stmt.targets[0].id, ctx=ast.Store()), annotation=union, value=ast.Constant(value=None), simple=1), stmt))
+                body[body.index(stmt):body.index(stmt) + is_none(stmt.value)] = [note]
+                changed = True
+    def stated(test: ast.expr) -> ast.expr:
+        if isinstance(test, ast.BoolOp):
+            test.values = [stated(value) for value in test.values]
+        elif isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
+            test.operand = stated(test.operand)
+        elif plain(test):
+            return ast.fix_missing_locations(ast.copy_location(ast.Compare(
+                left=test, ops=[ast.IsNot()], comparators=[ast.Constant(value=None)]), test))
+        return test
+    class State(ast.NodeTransformer):
+        """`if node:` and `node or other` as the None test Python makes of such an object."""
+        def generic_visit(self, node: ast.AST) -> ast.AST:
+            if isinstance(node, (ast.If, ast.While, ast.IfExp, ast.Assert)):
+                node.test = stated(node.test)
+            elif isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+                node.operand = stated(node.operand)
+            elif (isinstance(node, ast.BoolOp) and isinstance(node.op, ast.Or) and len(node.values) == 2
+                  and plain(node.values[0]) and isinstance(node.values[0], (ast.Name, ast.Attribute))):
+                node = ast.copy_location(ast.IfExp(test=stated(copy.deepcopy(node.values[0])),
+                                                   body=node.values[0], orelse=node.values[1]), node)
+            return super().generic_visit(node)
+    try:
+        State().visit(tree)
+    except RecursionError:  # an expression nested hundreds deep: the rest is left as written
+        pass
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Compare) and is_none(node.left) and held(node.comparators[0]) and isinstance(
+                node.ops[0], (ast.Is, ast.IsNot, ast.Eq, ast.NotEq)) and len(node.ops) == 1:  # `None is not x`
+            node.left, node.comparators = node.comparators[0], [node.left]
+        if isinstance(node, ast.Attribute) and not caught and held(node.value) and id(node.value) not in known:
+            node._api = "__py2v__.none_attr"
+        elif isinstance(node, ast.arg) and (k := names.get(bound(node))) and k[1] and k[0] in references:
+            node._local_sequence_rebind = True  # passed as Python passes it, by value
+        elif (isinstance(node, ast.Compare) and len(node.ops) == 1 and (a := kind(node.left)) and a[0] in references
+              and (b := kind(node.comparators[0])) and a[0] == b[0] and isinstance(node.ops[0], (ast.Is, ast.IsNot))):
+            node._same_object = True  # the same object
+    return changed
+
+
 def _drop_type_checking_blocks(tree: ast.Module,
                                table: Optional[symbols.SymbolTable]) -> None:
     """`if TYPE_CHECKING:` never runs: only its `else` is the program's.
@@ -12074,6 +12317,8 @@ def process_file(file_path: str, project: Optional[ProjectFacts] = None) -> str:
         _mark_numeric_methods(tree)
     _guard_nested_format_errors(tree)
     _unquote_annotations(tree, table)
+    if table is not None and _declare_optional_references(tree, table):
+        table = _resolve_bindings(tree)
     comparison_types = {"Any", "pyrt.Value", "int", "bool", "float", "str"} | {
         n.name for n in ast.walk(tree) if isinstance(n, ast.ClassDef)}
     comparison_declarations = {n: text for n in ast.walk(tree) if isinstance(n, (ast.arg, ast.AnnAssign))
