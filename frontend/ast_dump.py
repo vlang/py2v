@@ -38,6 +38,7 @@ from string import Formatter
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple, Union
 
 import infer
+import itertools_calls
 import symbols
 import list_refs
 import string_sites
@@ -12797,7 +12798,10 @@ def process_file(file_path: str, project: Optional[ProjectFacts] = None) -> str:
     _lower_literal_text(tree, table, closed_file=project is None)
     _expand_bool_calls(tree)
     _detect_class_methods(tree, table)
+    iterators = itertools_calls.candidates(tree, table)
     facts = _infer_types(tree, table, project)
+    while iterators and itertools_calls.confirm(tree, facts):
+        facts = _infer_types(tree, table, project)
     if _lower_colliding_accessors(tree, table, facts):
         table = _resolve_bindings(tree)
         facts = _infer_types(tree, table, project)
