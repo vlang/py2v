@@ -66,6 +66,15 @@ fn py2v_optional_text1[T](value T) string {
 	}
 }
 
+fn py2v_optional_default_object_text1[T](value T) string {
+	$if T is $option {
+		if value == none { return 'None' }
+	}
+	flush_stdout()
+	eprintln('py2v unsupported: default Python object representation requires runtime identity')
+	exit(1)
+}
+
 fn main() {
 	println(('${f(3):05}').str() + ' ' + ('<${f(3):5}>').str() + ' ' + ('<${f(7):-4}>').str())
 	println(('${f(3):05}').str() + ' ' + ('<${f(4):5}>').str() + ' ' + ('${f(3):3}|${py2v_optional_text1(f(0))}').str())
@@ -73,7 +82,7 @@ fn main() {
 	x := f(3)
 	b := box(4)
 	if x != none {
-		println(('${x:05}').str() + ' ' + ('${x:05}').str() + ' ' + ('${x}').str())
+		println(('${x:05}').str() + ' ' + ('${x:05}').str() + ' ' + ('${py2v_optional_text1(x)}').str())
 	}
 	if b != none {
 		println('${b.val}')

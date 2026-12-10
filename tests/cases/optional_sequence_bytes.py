@@ -11,6 +11,7 @@ def show(data: bytes | None) -> None:
         print(data, f"<{data}>", str(data))
     else:
         print("no data")
+    print(data, f"[{data}]", "%s" % data, "{}".format(data))
 
 
 show(b"it's\n")

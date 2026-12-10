@@ -13,6 +13,7 @@ def show(pair: tuple[int, int] | None, run: tuple[int, ...] | None) -> None:
         print(run, f"<{run}>", str(run))
     else:
         print("no run")
+    print(pair, run, f"[{pair}] [{run}]", "%s" % (run,), "{}".format(pair))
 
 
 show((1, -2), (3, 4, 5))

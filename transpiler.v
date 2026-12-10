@@ -65,6 +65,9 @@ mut:
 	current_gen_ch              string
 	func_param_types            map[string][]string // module function -> the V types of its parameters
 	var_types                   map[string]string
+	// declared_optional holds the V type a variable was declared with, which tells when it is
+	// an Optional or holds one. var_types follows the values and the annotations instead.
+	declared_optional map[string]string
 	// Exact numeric element provenance; []f64 by itself does not prove Python floats.
 	sum_list_kinds            map[string]string
 	sum_float_results         map[string]bool
@@ -1110,6 +1113,22 @@ fn (mut t VTranspiler) runtime_helper(kind string) string {
 		t.helpers_used << kind
 	}
 	return t.runtime_helper_name(kind)
+}
+
+// declare_element records the V type of the name a loop or a comprehension binds to each
+// element of the list `iter`: to each value of a dict's `items()` and of `enumerate(xs)` too.
+fn (mut t VTranspiler) declare_element(target Expr, iter Expr) {
+	mut name, mut typ := target, t.optional_display_emitted_type(iter)
+	if target is Tuple && target.elts.len == 2 && iter is Call {
+		if iter.func is Attribute && iter.func.attr == 'items' {
+			name, typ = target.elts[1], '[]' + t.optional_display_emitted_type(iter.func.value).all_after(']')
+		} else if iter.func is Name && iter.func.id == 'enumerate' && iter.args.len == 1 {
+			name, typ = target.elts[1], t.optional_display_emitted_type(iter.args[0])
+		}
+	}
+	if name is Name {
+		t.declared_optional[name.id] = if typ.starts_with('[]') { typ[2..] } else { '' }
+	}
 }
 
 // integer_site supplies a constant source location to an emitted checked operation.
@@ -3933,6 +3952,11 @@ pub fn (mut t VTranspiler) visit_function_def(node FunctionDef) string {
 
 	// Save var_types and escaped_identifiers for function scope (keep globals, reset locals)
 	saved_var_types := t.var_types.clone()
+	saved_declared_optional := t.declared_optional.clone()
+	defer { t.declared_optional = saved_declared_optional }
+	for name, _ in saved_declared_optional {
+		if !t.global_vars[name] && name !in t.module_idents { t.declared_optional.delete(name) }
+	}
 	saved_sum_list_kinds := t.sum_list_kinds.clone()
 	t.sum_list_kinds = map[string]string{}
 	saved_sum_array_binding := t.sum_array_binding
@@ -4316,6 +4340,7 @@ pub fn (mut t VTranspiler) visit_function_def(node FunctionDef) string {
 	// Pre-scan body to populate var_types for return type inference
 	// (no-op in current backend)
 	_ = node.body
+	for name, _ in t.param_idents { t.declared_optional[name] = t.var_types[name] }
 
 	// Return type
 	saved_return_count := t.current_return_count
@@ -5294,7 +5319,15 @@ fn (mut t VTranspiler) class_text_method(node ClassDef, emitted_name string, fie
 
 // visit_assign emits V code for an Assign statement.
 pub fn (mut t VTranspiler) visit_assign(node Assign) string {
-	return t.visit_assignment(node, false)
+	code := t.visit_assignment(node, false)
+	// a name takes the V type its first value declares, unless the runtime builds that value
+	typ := if code.contains('pyrt.') { '' } else { t.optional_display_emitted_type(*node.value) }
+	for target in node.targets {
+		if target is Name && target.id !in node.redefined_targets {
+			t.declared_optional[target.id] = typ
+		}
+	}
+	return code
 }
 
 fn (mut t VTranspiler) visit_assignment(node Assign, package_initializer bool) string {
@@ -6413,6 +6446,7 @@ pub fn (mut t VTranspiler) visit_ann_assign(node AnnAssign) string {
 	// Track variable type from annotation
 	if node.target is Name && type_str != '' {
 		t.var_types[(node.target as Name).id] = type_str
+		t.declared_optional[node.target.id] = type_str
 	}
 
 	if val := node.value {
@@ -6420,6 +6454,13 @@ pub fn (mut t VTranspiler) visit_ann_assign(node AnnAssign) string {
 			return '${kw}${target} ${op} ${t.refuse_wide('unsigned values in containers are unsupported')}'
 		}
 		val_str := t.visit_expr_at(val, .scalar_storage, type_str)
+		// V takes the type of the value it is given: the annotated one for `none` alone. The
+		// helpers show a value by that type, and an int or a str as before.
+		if node.target is Name && (val_str.contains('pyrt.') || (type_str in ['?int', '?i64', '?string']
+			&& val_str != 'none' && !t.optional_display_emitted_type(val).contains('?'))
+			|| (val is List && val.elts.len > 0 && t.optional_type(val) == '')) {
+			t.declared_optional.delete(node.target.id)
+		}
 
 		// Special handling for list initialization
 		if val is List {
@@ -7524,6 +7565,7 @@ pub fn (mut t VTranspiler) visit_for(node For) string {
 			t.var_types[target_name] = elem_type
 		}
 	}
+	t.declare_element(node.target, *node.iter)
 	defer {
 		if boxed_elem_target != '' && !had_boxed_elem_target {
 			t.loop_state.boxed_vararg_vars.delete(boxed_elem_target)
@@ -14388,6 +14430,9 @@ fn (mut t VTranspiler) visit_generator_exp_impl(elt Expr, generators []Comprehen
 	if generators.len == 0 {
 		return '[]'
 	}
+	saved_declared_optional := t.declared_optional.clone()
+	defer { t.declared_optional = saved_declared_optional }
+	for gen in generators { t.declare_element(gen.target, gen.iter) }
 	if code := t.visit_map_items_comprehension(generators, elt, none) {
 		return code
 	}
@@ -15573,6 +15618,9 @@ fn (mut t VTranspiler) extract_walrus_parts(test Expr) []string {
 			ne := cmp.left as NamedExpr
 			target := t.visit_expr(ne.target)
 			value := t.visit_expr(ne.value)
+			if ne.target is Name {
+				t.declared_optional[ne.target.id] = t.optional_display_emitted_type(*ne.value)
+			}
 			mut op_assign := ':='
 			if ne.target is Name && t.condition_walrus_vars[(ne.target as Name).id] {
 				// Another selected condition reserved this same target. Keep

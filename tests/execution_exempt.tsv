@@ -78,6 +78,8 @@ loop_capture_escaped_refusal	does-not-compile	unknown function: py2v_unsupported
 match_basic	does-not-compile	cannot match `pyrt.Value` with `?void`
 mcp_types_runtime	needs-dependency	Imports mcp.types, which the suite does not install.
 none_handling	does-not-compile	cannot use `?void` as type `int` in return argument
+optional_comprehension_bytes	does-not-compile	unknown function: py2v_unsupported_optional_sequence_text
+optional_comprehension_set	does-not-compile	unknown function: py2v_unsupported_optional_sequence_text
 optional_fields_default_text	differs	line 2: CPython [True], V [py2v unsupported: default Python object representation requires runtime identity]
 optional_format_spec	does-not-compile	py2v_unsupported_optional_format_spec: Python formats the value an Optional holds
 optional_sequence_frozenset	does-not-compile	unknown function: py2v_unsupported_optional_sequence_text
