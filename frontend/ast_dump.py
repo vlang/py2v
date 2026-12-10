@@ -3829,7 +3829,7 @@ def _mark_math_operations(tree: ast.Module, table: Optional[symbols.SymbolTable]
     """Bind new math call lowerings to direct imports with no other writes."""
     if table is None:
         return
-    returns = {"ceil": "int", "trunc": "int", "fabs": "float", "isclose": "bool"}
+    returns = {"ceil": "int", "trunc": "int", "fabs": "float", "isclose": "bool", "pow": "float"}
     imports: Dict[int, List[Tuple[str, Tuple[int, int]]]] = {}
     for owner in [tree, *(n for n in ast.walk(tree) if isinstance(
             n, (ast.FunctionDef, ast.AsyncFunctionDef)))]:
@@ -3881,7 +3881,7 @@ def _mark_math_operations(tree: ast.Module, table: Optional[symbols.SymbolTable]
         binding = root._binding
         if min(pos for _, pos in imports[binding]) >= (root.lineno, root.col_offset):
             continue
-        if (len(call.args) != (2 if member == "isclose" else 1)
+        if (len(call.args) != (2 if member in ("isclose", "pow") else 1)
                 or any(isinstance(a, ast.Starred) for a in call.args)):
             continue
         keys = [kw.arg for kw in call.keywords]

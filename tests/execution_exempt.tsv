@@ -109,6 +109,9 @@ logging_calls	differs	line 2: CPython [logging_calls.py:11: DeprecationWarning: 
 long_wrap	does-not-compile	cannot have non-pointer of type `string` in a pointer array of type `&pyrt.ListRef[string]`
 loop_capture_escaped_refusal	does-not-compile	unknown function: py2v_unsupported_closure_loop_capture
 match_basic	does-not-compile	cannot match `pyrt.Value` with `?void`
+math_pow_domain_uncaught	differs	line 2: CPython [Traceback (most recent call last):], V [V panic: ValueError: math domain error]
+math_pow_from_import	differs	line 2: CPython [Traceback (most recent call last):], V [V panic: ValueError: math domain error]
+math_pow_range_uncaught	differs	line 2: CPython [Traceback (most recent call last):], V [V panic: OverflowError: math range error]
 mcp_types_runtime	needs-dependency	Imports mcp.types, which the suite does not install.
 module_constant_call_refusals	does-not-compile	undefined ident: `inverse`
 module_constant_comprehension_refusals	does-not-compile	undefined ident: `primes`
