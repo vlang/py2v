@@ -10914,6 +10914,16 @@ fn (mut t VTranspiler) boxed_equality(a string, b string, at string, bt string) 
 	return 'pyrt.eq(${equality_value(a, at)}, ${equality_value(b, bt)})'
 }
 
+// held_type gives the V type of `expr` as declared, or else as inferred.
+fn (mut t VTranspiler) held_type(expr Expr) string {
+	// a comprehension's or a loop's target is declared as an element of what it iterates
+	mut declared := if expr is Name { t.declared_optional[expr.id] } else { '' }
+	if declared == '' {
+		declared = t.optional_display_emitted_type(expr)
+	}
+	return if declared != '' { declared } else { t.infer_expr_type(expr) }
+}
+
 // visit_compare emits V code for comparison expressions (Compare).
 pub fn (mut t VTranspiler) visit_compare(node Compare) string {
 	if node.same_object {
@@ -10924,6 +10934,17 @@ pub fn (mut t VTranspiler) visit_compare(node Compare) string {
 	}
 	if node.ops.len > 1 && node.comparators.len == node.ops.len {
 		return t.visit_compare_chain(node)
+	}
+	if node.ops.len == 1 && (node.ops[0] is Eq || node.ops[0] is NotEq) {
+		// Python's `==` of two objects of a class that defines none is `is`; V compares what
+		// two references point to, field by field
+		held := t.held_type(*node.left)
+		class := held.trim_left('?&')
+		if t.is_ref_class_type(held) && t.held_type(node.comparators[0]).trim_left('?&') == class
+			&& (t.class_equality[class] or { '==' }) == '' {
+			same := '${t.runtime_helper('same')}(${t.visit_expr(*node.left)}, ${t.visit_expr(node.comparators[0])})'
+			return if node.ops[0] is Eq { same } else { '!' + same }
+		}
 	}
 	sink := if !node.truth_test && node.ops.len > 0
 		&& get_cmp_op_type(node.ops[0]) in ['Eq', 'NotEq', 'Lt', 'LtE', 'Gt', 'GtE'] {
