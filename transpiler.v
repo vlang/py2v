@@ -11209,6 +11209,9 @@ fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type
 		return t.unsupported_site('float_set_identity',
 			'native float arrays cannot preserve repeated Python NaN object identity', '')
 	}
+	if original.api == '__py2v__.unsupported_str_identity' {
+		return t.unsupported_site('str_identity', 'V strings do not retain Python object identity', '')
+	}
 	if original.api == '__py2v__.unsupported_unicode_surrogate' && original.args.len == 1
 		&& original.args[0] is Constant && (original.args[0] as Constant).value is string {
 		reason := (original.args[0] as Constant).value as string

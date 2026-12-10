@@ -106,6 +106,8 @@ sqlite_untyped_handles	needs-sqlite	V cannot link thirdparty/sqlite.	windows
 std_decl_maxsize_stored	does-not-compile	undefined variable: `sys` (sys.maxsize is inlined only in comparisons: py2v arithmetic on a stored wide value wraps)
 std_decl_sys_before_import	does-not-compile	undefined ident: `sys` (read before its import; CPython raises NameError)
 stdio	does-not-compile	undefined ident: `sys`
+string_identity_literal_concat	differs	line 1: CPython [string_identity_literal_concat.py:2: SyntaxWarning: "is" with 'str' literal. Did you mean "=="?], V [True] (CPython warns at compile time; the printed values match)
+string_identity_refusal	does-not-compile	unknown function: py2v_unsupported_str_identity
 subparser_nonargparse	does-not-compile	cannot use `CustomBuilder` as `Any` in argument 1 to `add_custom_py`
 subscript_slice_axis	does-not-compile	field `start` does not exist or have the same type in these sumtype `pyrt.Value` variants:
 super_calls	does-not-compile	unknown function: py2v_unsupported_super_init

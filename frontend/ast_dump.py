@@ -39,6 +39,7 @@ from typing import Any, Dict, Iterable, List, Optional, Set, Tuple, Union
 import infer
 import symbols
 import list_refs
+import string_sites
 
 
 @dataclass
@@ -12070,6 +12071,7 @@ def process_file(file_path: str, project: Optional[ProjectFacts] = None) -> str:
     _lower_local_dict_methods(tree, table)
     _lower_exit_statements(tree, table)
     _erase_typing_casts(tree, table)
+    string_sites.refuse_string_identity(tree, table)
     _lower_literal_text(tree, table, closed_file=project is None)
     _expand_bool_calls(tree)
     _detect_class_methods(tree, table)
