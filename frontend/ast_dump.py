@@ -6213,6 +6213,11 @@ def _lower_class_text(tree: ast.Module, table: Optional[symbols.SymbolTable],
       the only way to its instance: each use of it is in the scope that binds it and prints
       it or reaches an attribute, and no method of the file hands its object on. Not where
       a class defines `__new__`.
+    - In a file translated alone, a function declared `-> tuple` whose every `return` makes
+      one class with `_text_fields` returns that class, when each use of the function is a
+      call that is printed, given to `str()` or an f-string field without a format, read for
+      a field, or dropped, and each `return` gives each float field a float that nothing but
+      a constructor call may change (`_shows_float`).
 
     Returns whether the tree changed."""
     if table is None or any(scope.has_star_import for scope in table.scopes):
@@ -6383,6 +6388,7 @@ def _lower_class_text(tree: ast.Module, table: Optional[symbols.SymbolTable],
                         and isinstance(user.op, (ast.Add, ast.Sub, ast.Mult, ast.Div))):
                     stored.add(n.attr)
         cls._text_open_floats = [f for f in wanted if f in stored | called]
+        cls._text_stored_floats = stored
 
     def made(node: Optional[ast.AST]) -> str:
         """The class a constructor call names."""
@@ -6435,6 +6441,47 @@ def _lower_class_text(tree: ast.Module, table: Optional[symbols.SymbolTable],
             changed = True
         elif typ and hasattr(classes[typ], "_text_fields"):
             n.func.id = "str"
+
+    if standalone and "tuple" not in bound and "print" not in bound:
+        parents = {child: parent for parent in ast.walk(tree) for child in ast.iter_child_nodes(parent)}
+
+        def consumed(use: ast.Name, fields: List[str]) -> bool:
+            call = parents.get(use)
+            user = parents.get(call)
+            return isinstance(call, ast.Call) and call.func is use and (
+                isinstance(user, ast.Expr)
+                or isinstance(user, ast.Attribute) and isinstance(user.ctx, ast.Load) and user.attr in fields
+                or isinstance(user, ast.FormattedValue) and user.format_spec is None
+                and user.conversion in (-1, ord("s"), ord("r"))
+                or isinstance(user, ast.Call) and call in user.args
+                and isinstance(user.func, ast.Name) and user.func.id in ("print", "str"))
+
+        for fn in tree.body:
+            if not (isinstance(fn, ast.FunctionDef) and isinstance(fn.returns, ast.Name)
+                    and fn.returns.id == "tuple" and not fn.decorator_list
+                    and bound.get(fn.name) == 1 and not table.bindings[fn._binding].rebound):
+                continue
+            inner, stack = [], list(fn.body)
+            while stack:
+                node = stack.pop()
+                inner.append(node)
+                if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+                    stack.extend(ast.iter_child_nodes(node))
+            returns = [n.value for n in inner if isinstance(n, ast.Return)]
+            kinds = {made(value) for value in returns}
+            cls = classes.get(kinds.pop()) if len(kinds) == 1 else None
+            uses = [n for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id == fn.name]
+            if not (cls is not None and hasattr(cls, "_text_fields")
+                    and not any(isinstance(n, (ast.Yield, ast.YieldFrom)) for n in inner)
+                    and all(consumed(use, cls._text_fields[1]) for use in uses)):
+                continue
+            # each instance returned holds floats in its float fields, read as Python reads them
+            fields = [s for s in cls.body if isinstance(s, ast.AnnAssign)]
+            if all(_shows_float(given(value, fields)[s.target.id], floats)
+                   and s.target.id not in cls._text_stored_floats
+                   for value in returns for s in fields if s.annotation.id == "float"):
+                fn.returns = ast.copy_location(ast.Name(id=cls.name, ctx=ast.Load()), fn.returns)
+                changed = True
     return changed
 
 
