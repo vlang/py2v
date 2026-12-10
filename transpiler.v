@@ -1627,6 +1627,10 @@ fn (mut t VTranspiler) runtime_helper_declaration(kind string) string {
 }")
 			}
 		}
+		'string_search_range', 'string_search', 'string_search_index', 'string_affix',
+		'string_affix_any' {
+			t.string_search_declaration(kind, name)
+		}
 		'string_index' {
 			'fn ${name}(value string, index i64, index_error ?IError) !string {\n' + r"
 	chars := value.runes()
@@ -11424,6 +11428,11 @@ fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type
 	// An adapter can emit a plain vlib call. Only a direct Python method
 	// identified by the lexical planner has a generated result method.
 	local_method := original.api == '' && original.func is Attribute
+	if original.api in ['__py2v__.string_search_index', '__py2v__.native_value_error_string_search_index']
+		&& original.func is Attribute {
+		obj := as_receiver(t.visit_expr(original.func.value))
+		return t.visit_string_search(original, original.func.attr, obj, original.args.map(t.visit_expr(it)))
+	}
 	if original.guard > 0 {
 		// a call that can fail, in the body of a `try` whose handlers take the error
 		code, optional := without_opt(t.visit_expr_at(Call{
@@ -11865,6 +11874,9 @@ fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type
 		}
 
 		// String methods
+		if node.api == '__py2v__.string_search' {
+			return t.visit_string_search(node, method, obj, vargs)
+		}
 		if method in ['count', 'index', 'remove'] && attr_node.value is Name && vargs.len == 1
 			&& t.comparison_type(attr_node.value) in ['[]Any', '[]pyrt.Value']
 			&& node.args.len == 1 && can_box_comparison(t.comparison_type(node.args[0])) {

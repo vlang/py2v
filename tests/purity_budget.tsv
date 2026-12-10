@@ -265,6 +265,7 @@ sqlite_untyped_handles.v	6
 std_decl_argv_error_text.v	1
 std_decl_argv_int.v	1
 stdlib_hashlib_import.v	1
+string_index_list_index_handler.v	6
 string_tuple_text.v	3
 subparser_nonargparse.v	5
 subparser_parameter.v	5
