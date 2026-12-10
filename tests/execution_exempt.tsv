@@ -21,6 +21,20 @@ comp_multi_for_review_mixed_numeric_refusal	does-not-compile	unknown function: p
 comp_multi_for_review_user_sorted	does-not-compile	undefined ident: `y`
 comp_multi_for_shown	does-not-compile	undefined ident: `b`
 comp_multi_for_sorted_alias	does-not-compile	unknown function: py2v_unsupported_shadowed_sorted
+comp_target_refuse_arithmetic	does-not-compile	undefined ident: `f`
+comp_target_refuse_conversions	does-not-compile	cannot use `[]int` as argument 2 to `arrays.group`; expected `[]f64`
+comp_target_refuse_effects	does-not-compile	unknown function: py2v_unsupported_list_identity_module1
+comp_target_refuse_items_class	does-not-compile	invalid array element: expected `string`, not `int`
+comp_target_refuse_keywords	does-not-compile	cannot use `bool` as argument 3 to `arrays.group`; expected `[]int`
+comp_target_refuse_lazy	does-not-compile	`xs` must be explicitly listed as inherited variable to be used inside a closure
+comp_target_refuse_nested	does-not-compile	`pairs` must be explicitly listed as inherited variable to be used inside a closure
+comp_target_refuse_own_zip	does-not-compile	invalid array element: expected `Any`, not `[]int`
+comp_target_refuse_short_circuit	does-not-compile	undefined ident: `a`
+comp_target_refuse_starred	does-not-compile	undefined ident: `a`
+comp_target_refuse_string	does-not-compile	`digits` must be explicitly listed as inherited variable to be used inside a closure
+comp_target_refuse_text	does-not-compile	`words` must be explicitly listed as inherited variable to be used inside a closure
+comp_target_refuse_undeclared	does-not-compile	`xs` must be explicitly listed as inherited variable to be used inside a closure
+comp_target_refuse_values	does-not-compile	`xs` must be explicitly listed as inherited variable to be used inside a closure
 complex	does-not-compile	invalid number of operand for `+`. Only one allowed on each side.
 comprehension_identifier_replace	does-not-compile	type `Box` has no field named `it`.
 contextlib_cm	does-not-compile	cannot use `Any` as `string` in argument 1 to `os.open`
