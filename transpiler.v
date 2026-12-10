@@ -1514,6 +1514,30 @@ fn (mut t VTranspiler) runtime_helper_declaration(kind string) string {
 		return itertools_helper_declaration(kind, name)
 	}
 	return match kind {
+		'class_len' {
+			'fn ${name}[T](value T) int {' + r'
+	$if T is bool {
+		return if value { 1 } else { 0 }
+	} $else $if T is $int {
+		$if T is u64 {
+			if value > u64(9223372036854775807) {
+				flush_stdout()
+				eprintln("py2v_unsupported_class_len: __len__ exceeds Py_ssize_t")
+				exit(1)
+			}
+		} $else {
+			if value < 0 {
+				flush_stdout()
+				eprintln("py2v_unsupported_class_len: __len__ returned negative")
+				exit(1)
+			}
+		}
+		return int(value)
+	} $else {
+		$compile_error("py2v_unsupported_class_len: __len__ must return int")
+	}
+}'
+		}
 		'math_ceil', 'math_trunc' {
 			member := kind.all_after('math_')
 			'fn ${name}[T](x T) int {
@@ -12009,6 +12033,12 @@ fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type
 	if original.api in ['__py2v__.tuple_brace_format', '__py2v__.tuple_percent'] {
 		return t.tuple_format_call(original)
 	}
+	if original.api == '__py2v__.class_len' {
+		mut direct := original
+		direct.api = ''
+		value := t.visit_call_at(direct, permit, permit_type)
+		return '${t.runtime_helper('class_len')}(${value})'
+	}
 	if original.api.starts_with('__py2v__.math_') {
 		return t.visit_stdlib_math(original)
 	}
@@ -17460,6 +17490,10 @@ fn get_expr_annotation(expr Expr) string {
 
 // Infer the type of an expression for variable tracking
 fn (mut t VTranspiler) infer_expr_type(expr Expr) string {
+	if expr is Call && (expr as Call).api == '__py2v__.class_len' {
+		// Python len always returns int even when __len__ returns bool.
+		return 'int'
+	}
 	if expr is Call {
 		call := expr as Call
 		if call.func is Name && call.func.id in ['list', 'tuple', 'set']

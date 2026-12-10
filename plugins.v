@@ -199,6 +199,11 @@ fn visit_print(mut t VTranspiler, node Call, args []string) (string, bool) {
 			}
 		}
 
+		// len() is an integer even when the underlying __len__ returns a bool.
+		if arg is Call && (arg as Call).api == '__py2v__.class_len' {
+			parts << arg_str_proc
+			continue
+		}
 		// Check if this is a boolean expression (BoolOp, Compare, not X)
 		if is_bool_expr(arg) {
 			parts << bool_to_python_str(arg_str)

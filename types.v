@@ -380,6 +380,7 @@ pub const python_dunder_method_names = {
 	'__bool__':      'to_bool'
 	'__index__':     'to_index'
 	'__hash__':      'hash_value'
+	'__len__':       'len'
 	// Python module-level dunders with no V counterpart. V has no `__file__`
 	// ambient value, so it is emitted as a name the caller can define, but the
 	// name must still be a legal V identifier.
