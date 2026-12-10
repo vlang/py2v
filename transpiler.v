@@ -1588,6 +1588,32 @@ fn (mut t VTranspiler) runtime_helper_declaration(kind string) string {
 		'bool_text' {
 			"fn ${name}(value bool) string {\n\treturn if value { 'True' } else { 'False' }\n}"
 		}
+		'container_text' {
+			// Python's text of a list or dict of bools, ints and strs; a str item is quoted
+			'fn ${name}[T](value T) string {\n' + r"
+	$if T is bool {
+		return if value { 'True' } else { 'False' }
+	} $else $if T is int || T is i64 || T is u64 {
+		return value.str()
+	} $else $if T is string {
+		return QUOTED(value)
+	} $else $if T is $array {
+		mut items := []string{cap: value.len}
+		for item in value {
+			items << NAME(item)
+		}
+		return '[' + items.join(', ') + ']'
+	} $else $if T is $map {
+		mut items := []string{cap: value.len}
+		for key, item in value {
+			items << NAME(key) + ': ' + NAME(item)
+		}
+		return '{' + items.join(', ') + '}'
+	} $else {
+		$compile_error('py2v_unsupported_container_text: Python text of a list or dict needs bool, int or str items')
+	}
+}".replace_each(['NAME', name, 'QUOTED', t.runtime_helper_name('quoted_text')])
+		}
 		'int_tuple_text' {
 			'fn ${name}[T](values T) string {\n' + r"
 	mut items := []string{cap: values.len}
@@ -12235,14 +12261,18 @@ fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type
 						mut values := map[string]string{}
 						for a in node.args {
 							code := t.visit_expr(a)
-							arg_exprs << t.optional_text(a, code, false) or { code }
+							arg_exprs << t.optional_text(a, code, false) or {
+								t.bool_container_text(a, code) or { code }
+							}
 							values[arg_exprs.last()] = code
 						}
 						mut kw_exprs := map[string]string{}
 						for kw in node.keywords {
 							if arg := kw.arg {
 								code := t.visit_expr(kw.value)
-								kw_exprs[arg] = t.optional_text(kw.value, code, false) or { code }
+								kw_exprs[arg] = t.optional_text(kw.value, code, false) or {
+									t.bool_container_text(kw.value, code) or { code }
+								}
 								values[kw_exprs[arg]] = code
 							}
 						}
@@ -14938,6 +14968,9 @@ fn (mut t VTranspiler) fmtval_segment(node FormattedValue) string {
 			expr = text
 		} else if text := t.native_scalar_text(node.value, expr) {
 			expr = text
+		} else if node.conversion != int(`a`) || node.value.loc.bool_text == 'list' {
+			// ascii() escapes what a str shows beyond ASCII
+			expr = t.bool_container_text(node.value, expr) or { expr }
 		}
 	} else {
 		expr = t.formatted(node.value, expr)

@@ -86,6 +86,23 @@ class AnalysisContext:
         int_tuple = tuples == 1 and held <= {"tuple", "tuple_of", "int"} and kinds.count("none") == own.count("none")
         return "bytes" if held == {"bytes"} else "int_tuple" if int_tuple else "other"
 
+    def bool_text(self, node: ast.AST) -> str:
+        """How Python shows a container of bools, by the type the file declares, where V shows
+        `true` and `false`: "list" for lists and dicts of bools and ints, "list_str" with strs
+        among them; "" for any other value."""
+        type_id = getattr(node, "_represented", None)
+        if self.facts is None or type_id is None:
+            return ""
+        types, kinds, pending = self.facts.types, [], [type_id]
+        while pending:
+            entry = types[pending.pop()]
+            kinds.append(entry["k"])
+            pending += [entry[key] for key in ("elem", "key", "value") if key in entry]
+        held = set(kinds)
+        if kinds[0] not in ("list", "dict") or "bool" not in held or not held <= {"list", "dict", "bool", "int", "str"}:
+            return ""
+        return "list_str" if "str" in held else "list"
+
     def scalar_annotation(self, node: ast.AST) -> str:
         """The native annotation for an expression whose type is known or declared."""
         if self.facts is None:
@@ -2879,6 +2896,8 @@ def _node_to_dict(node: ast.AST, mutable_vars: Set[str],
         result["class_path"] = node._class_path
     if isinstance(node, ast.expr) and (shape := ctx.text_shape(node)):
         result["text_shape"] = shape
+    if isinstance(node, ast.expr) and (shape := ctx.bool_text(node)):
+        result["bool_text"] = shape
     return result
 
 

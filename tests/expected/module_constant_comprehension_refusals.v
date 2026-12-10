@@ -8,7 +8,7 @@ fn is_prime(n int) bool {
 
 fn show() {
 	println('${primes} ${inverses} ${stepped} ${growing} ${from_set} ${grid} ${pairs} ${tracked} ${late}')
-	println(checks.str() + ' ' + labels.str() + ' ' + fallbacks.str() + ' ' + names.str() + ' ' + (if same {
+	println((py2v_container_text1(checks)).str() + ' ' + labels.str() + ' ' + fallbacks.str() + ' ' + names.str() + ' ' + (if same {
 		'True'
 	} else {
 		'False'
@@ -125,6 +125,30 @@ fn (value Py2vNumber) str() string {
 	return match value {
 		f64 { py2v_float_text1(value) }
 		int { value.str() }
+	}
+}
+
+fn py2v_container_text1[T](value T) string {
+	$if T is bool {
+		return if value { 'True' } else { 'False' }
+	} $else $if T is int || T is i64 || T is u64 {
+		return value.str()
+	} $else $if T is string {
+		return py2v_quoted_text1(value)
+	} $else $if T is $array {
+		mut items := []string{cap: value.len}
+		for item in value {
+			items << py2v_container_text1(item)
+		}
+		return '[' + items.join(', ') + ']'
+	} $else $if T is $map {
+		mut items := []string{cap: value.len}
+		for key, item in value {
+			items << py2v_container_text1(key) + ': ' + py2v_container_text1(item)
+		}
+		return '{' + items.join(', ') + '}'
+	} $else {
+		$compile_error('py2v_unsupported_container_text: Python text of a list or dict needs bool, int or str items')
 	}
 }
 
