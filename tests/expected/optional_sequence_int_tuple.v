@@ -13,23 +13,7 @@ fn show(pair ?[2]int, run ?[]int) {
 	} else {
 		println('no run')
 	}
-}
-
-fn py2v_int_tuple_text1[T](values T) string {
-	mut items := []string{cap: values.len}
-	for value in values {
-		items << value.str()
-	}
-	trailing := if values.len == 1 { ',' } else { '' }
-	return '(' + items.join(', ') + trailing + ')'
-}
-
-fn py2v_optional_int_tuple_text1[T](value T) string {
-	$if T is $option {
-		return if v := value { py2v_int_tuple_text1(v) } else { 'None' }
-	} $else {
-		return py2v_int_tuple_text1(value)
-	}
+	println((py2v_optional_int_tuple_text1(pair)).str() + ' ' + (py2v_optional_int_tuple_text1(run)).str() + ' ' + ('[${py2v_optional_int_tuple_text1(pair)}] [${py2v_optional_int_tuple_text1(run)}]').str() + ' ' + ('${py2v_optional_int_tuple_text1(run)}').str() + ' ' + ('${py2v_optional_int_tuple_text1(pair)}').str())
 }
 
 fn py2v_optional_repr1[T](value T) string {
@@ -67,6 +51,23 @@ fn py2v_optional_repr1[T](value T) string {
 			exit(1)
 		}
 		return value.str()
+	}
+}
+
+fn py2v_int_tuple_text1[T](values T) string {
+	mut items := []string{cap: values.len}
+	for value in values {
+		items << value.str()
+	}
+	trailing := if values.len == 1 { ',' } else { '' }
+	return '(' + items.join(', ') + trailing + ')'
+}
+
+fn py2v_optional_int_tuple_text1[T](value T) string {
+	$if T is $option {
+		return if v := value { py2v_int_tuple_text1(v) } else { 'None' }
+	} $else {
+		return py2v_int_tuple_text1(value)
 	}
 }
 

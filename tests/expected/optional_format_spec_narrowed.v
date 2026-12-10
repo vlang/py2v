@@ -188,9 +188,17 @@ fn py2v_format_trim1(value string) string {
 	return if value.contains('.') { value.trim_right('0').trim_right('.') } else { value }
 }
 
+fn py2v_optional_formatted1[T](value T) T {
+	$if T is $option {
+		$compile_error('py2v_unsupported_optional_format_spec: Python formats the value an Optional holds')
+	} $else {
+		return value
+	}
+}
+
 fn main() {
 	x := f(3)
 	if x != none {
-		println('<${py2v_format1(x, '', '>', '', false, 8, '', -1, '')}>')
+		println('<${py2v_format1(py2v_optional_formatted1(x), '', '>', '', false, 8, '', -1, '')}>')
 	}
 }

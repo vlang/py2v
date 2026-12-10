@@ -531,6 +531,23 @@ fn (mut t VTranspiler) native_scalar_text(expr Expr, code string) ?string {
 		t.add_using('pyrt')
 		return 'pyrt.str(pyrt.box(${code}))'
 	}
+	// A comprehension of values from a runtime Value map is an array of Values.
+	// Print its Python representations rather than V's Value(...) wrappers.
+	if expr is ListComp && expr.generators.len == 1 && expr.elt is Name {
+		gen := expr.generators[0]
+		if gen.target is Name && expr.elt.id == gen.target.id && gen.iter is Call {
+			called := gen.iter as Call
+			if called.func is Attribute {
+				attr := called.func as Attribute
+				owner := t.optional_display_emitted_type(attr.value)
+				if attr.attr == 'values' && owner.starts_with('map[')
+					&& owner.all_after(']') in ['Any', 'pyrt.Value'] {
+					t.add_using('pyrt')
+					return 'pyrt.str(pyrt.box(${code}))'
+				}
+			}
+		}
+	}
 	typ := t.infer_expr_type(expr)
 	if typ == 'bool' {
 		return '${t.runtime_helper('bool_text')}(${code})'
@@ -611,7 +628,8 @@ fn (mut t VTranspiler) optional_display_emitted_type(expr Expr) string {
 		Name {
 			// var_types names the class of an object; an Optional is one only as declared
 			typ := if expr.id == 'self' { t.current_class_name } else { t.var_types[expr.id] }
-			return if typ.contains('?') { '' } else { typ }
+			declared := t.declared_optional[expr.id]
+			return if declared.contains('?') || typ.contains('?') { declared } else { typ }
 		}
 		Attribute {
 			return t.class_field_types[t.optional_display_emitted_type(expr.value).trim_left('?&')][expr.attr][1]
@@ -647,6 +665,22 @@ fn (mut t VTranspiler) optional_display_emitted_type(expr Expr) string {
 			if first != '' && expr.elts.all(t.optional_display_emitted_type(it) == first) {
 				return '[]' + first
 			}
+		}
+		ListComp {
+			// a comprehension of values of one declared type is a V array of that type
+			saved := t.declared_optional.clone()
+			for gen in expr.generators { t.declare_element(gen.target, gen.iter) }
+			elt := t.optional_display_emitted_type(expr.elt)
+			t.declared_optional = saved
+			return if elt != '' { '[]' + elt } else { '' }
+		}
+		GeneratorExp {
+			// a generator of values of one declared type is a V array of that type
+			saved := t.declared_optional.clone()
+			for gen in expr.generators { t.declare_element(gen.target, gen.iter) }
+			elt := t.optional_display_emitted_type(expr.elt)
+			t.declared_optional = saved
+			return if elt != '' { '[]' + elt } else { '' }
 		}
 		Subscript {
 			owner := t.optional_display_emitted_type(expr.value)

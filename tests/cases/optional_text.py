@@ -56,9 +56,25 @@ def tagged(name: str) -> Tag | None:
     return Tag(name) if name else None
 
 
+def show(value: int | None, name: str | None, flag: bool | None) -> None:
+    print(value, name, flag)
+    print(f"{value} {name!r} {flag}")
+    print("%s and %s" % (value, name))
+    print("%r, %s, %r" % (name, flag, value), "%r" % name)
+    print("{} or {n}".format(value, n=name))
+    print([value, value], (name, flag), {"k": value})
+
+
 def main() -> None:
+    show(3, "it's", True)
+    show(None, None, None)
+
     print(half(8), half(7))
     print(f"{half(8)} {half(7)}")
+    ratio: float | None = None
+    print(ratio, [ratio])
+    ratio = 2.0
+    print(ratio, [ratio])
 
     points = [Point(1, 2), Point(3, 4)]
     print(find(points, 3), find(points, 5))
@@ -78,6 +94,30 @@ def main() -> None:
     drawer = Drawer(None, "low")
     print(drawer.first(), drawer.label, Shelf.parse("12"), Shelf.parse("x"))
 
+    # V gives a name the type of its first value, which the annotation may allow to be None
+    flag: bool | None = True
+    point: Point | None = Point(5, 6)
+    tag: Tag | None = Tag("c")
+    print(flag, point, f"{tag}", [tag], "%s %r" % (flag, point), (flag, 2.5))
+
+    halves: list[int | None] = [half(n) for n in range(4)]
+    for h in halves:
+        print(h, end=" ")
+    print()
+    for i, h in enumerate(halves):
+        print(f"{i}:{h}", end=" ")
+    print()
+    print([f"{h}" for h in halves], halves[1], halves[2])
+    sizes: dict[str, int | None] = {}
+    sizes["a"] = 1
+    sizes["b"] = None
+    for key, size in sizes.items():
+        print(key, size)
+    print(sizes, later(1), later(0))
+    if (found := half(5)) is not None:
+        print("even", found)
+    else:
+        print("odd", found)
     print(later(1), later(0), (later(1), 2.5), {"k": half(2)})
     print("%s and %r, %d" % (half(8), later(1), half(4)), "%r" % later(0), "%s" % (half(3),))
     print("{} or {n}".format(half(7), n=later(1)), "{}".format(shelf.label))

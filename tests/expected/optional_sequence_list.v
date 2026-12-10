@@ -8,6 +8,13 @@ fn evens(n int) ?[]int {
 	}
 }
 
+fn show(items ?[]int) {
+	println((py2v_optional_text1(items)).str() + ' ' + ('<${py2v_optional_text1(items)}>').str() + ' ' + ('${py2v_optional_text1(items)}').str() + ' ' + ('${py2v_optional_text1(items)}').str())
+	if items != none {
+		println((py2v_optional_text1(items)).str() + ' ' + ('<${py2v_optional_text1(items)}>').str())
+	}
+}
+
 @[inline]
 fn py2v_range_bound1[T](value T) int {
 	$if T is $int || T is bool {
@@ -124,6 +131,8 @@ fn py2v_optional_text1[T](value T) string {
 }
 
 fn main() {
+	show(evens(5))
+	show(none)
 	println((py2v_optional_text1(evens(3))).str() + ' ' + (py2v_optional_text1(evens(0))).str() + ' ' + ('${py2v_optional_repr1(evens(4))}').str() + ' ' + (py2v_optional_text1([
 		evens(2),
 		none,
