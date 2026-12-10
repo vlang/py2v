@@ -44,16 +44,18 @@ fn (mut self LinkedList) push_back(data int) {
 		self.head = node
 		return
 	}
-	mut current := self.head
-	for current.next != none {
-		current = current.next
+	mut current := ?&Node(none)
+	current = self.head
+	for py2v_some1(current, 'next').next != none {
+		current = py2v_some1(current, 'next').next
 	}
-	current.next = node
+	py2v_some1(current, 'next').next = node
 }
 
 fn (self LinkedList) total() int {
 	mut result := 0
-	mut current := self.head
+	mut current := ?&Node(none)
+	current = self.head
 	for current != none {
 		py2v_old1 := result
 		py2v_aug_result2 := py2v_integer_add1(py2v_old1, current.data, 'class_self_reference.py:36', 'addition')
@@ -65,7 +67,8 @@ fn (self LinkedList) total() int {
 
 fn (mut self LinkedList) reverse() {
 	mut prev := ?&Node(none)
-	mut current := self.head
+	mut current := ?&Node(none)
+	current = self.head
 	for current != none {
 		following := current.next
 		current.next = prev
@@ -76,7 +79,8 @@ fn (mut self LinkedList) reverse() {
 }
 
 fn (self LinkedList) show() {
-	mut current := self.head
+	mut current := ?&Node(none)
+	current = self.head
 	for current != none {
 		println(current.data)
 		current = current.next
@@ -116,14 +120,15 @@ pub fn py2v_new_tree_node(value int) &TreeNode {
 	return py2v_instance
 }
 
-fn insert(mut node ?&TreeNode, value int) &TreeNode {
+fn insert(py2v_node_in3 ?&TreeNode, value int) &TreeNode {
+	mut node := py2v_node_in3
 	if node == none {
 		return py2v_new_tree_node(value)
 	}
 	if value < node.value {
-		node.left = insert(mut node.left, value)
+		node.left = insert(node.left, value)
 	} else {
-		node.right = insert(mut node.right, value)
+		node.right = insert(node.right, value)
 	}
 	return node
 }
@@ -173,7 +178,7 @@ fn main_func() {
 	println(first.data)
 	mut root := ?&TreeNode(none)
 	for value in [5, 3, 8, 1, 4, 9] {
-		root = insert(mut root, value)
+		root = insert(root, value)
 	}
 	in_order(root)
 	println(height(root))
@@ -189,6 +194,14 @@ fn main_func() {
 	}
 	println(child.value)
 	println(tree_sum(parent))
+}
+
+fn py2v_some1[T](value ?&T, attr string) &T {
+	return value or {
+		flush_stdout()
+		eprintln("AttributeError: 'NoneType' object has no attribute '${attr}'")
+		exit(1)
+	}
 }
 
 @[noreturn]
