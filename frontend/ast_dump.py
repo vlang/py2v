@@ -37,6 +37,7 @@ from dataclasses import dataclass, field
 from string import Formatter
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple, Union
 
+import comprehension_targets
 import infer
 import itertools_calls
 import symbols
@@ -12712,7 +12713,16 @@ def process_file(file_path: str, project: Optional[ProjectFacts] = None) -> str:
     """Parse, analyze, and return enriched JSON AST."""
     with open(file_path, "r", encoding="utf-8") as f:
         source = f.read()
+    try:
+        return _process_source(source, file_path, project, None)
+    except comprehension_targets.Retry as retry:
+        return _process_source(source, file_path, project, retry.args[0])
 
+
+def _process_source(source: str, file_path: str, project: Optional[ProjectFacts],
+                    indexed: Optional[Set[Tuple[int, ...]]]) -> str:
+    """The enriched JSON AST of `source`. `indexed` holds the comprehensions to give one
+    index name (`comprehension_targets`); None on a first pass, which finds them."""
     tree = ast.parse(source, filename=file_path)
     _drop_overwritten_definitions(tree)
     _plan_overload_definitions(tree)
@@ -12738,7 +12748,10 @@ def process_file(file_path: str, project: Optional[ProjectFacts] = None) -> str:
     _state_module_name(tree, project.module_name if project is not None else None)
 
     # Lexical bindings on the final scope structure, then the types the code shows
+    if indexed:
+        comprehension_targets.rewrite(tree, indexed)
     table = _resolve_bindings(tree)
+    unpacked = comprehension_targets.candidates(tree, table) if indexed is None else set()
     if _lower_class_text(tree, table, standalone=project is None):
         table = _resolve_bindings(tree)
     if _select_target_definitions(tree, table, project):
@@ -12819,6 +12832,9 @@ def process_file(file_path: str, project: Optional[ProjectFacts] = None) -> str:
     _loop_comprehensions(tree, facts)
     if iterators and itertools_calls.settle(tree):
         facts = _infer_types(tree, table, project)
+    if unpacked and facts is not None and (
+            left := comprehension_targets.remaining(tree, unpacked, facts.types)):
+        raise comprehension_targets.Retry(left)
     any_lists = _declare_inferred_containers(tree, table, facts)
     any_lists |= _declare_block_locals(tree, table, facts)
     _lower_optional_text_calls(tree, table, facts)
