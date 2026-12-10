@@ -6,6 +6,8 @@ async_def_in_async_with	does-not-compile	unknown function: py2v_unsupported_qual
 await_wrappers	differs	Line 1: CPython starts a traceback for asyncio.run() inside a running event loop. V prints nothing.
 bound_append_rebound	does-not-compile	unknown function: py2v_unsupported_bound_append_receiver_identity
 builtin_exit	needs-input	Requires an exit mode argument. The dedicated exit checks supply all modes.
+class_text_repr_conversion	differs	line 1: CPython [P("a'b")], V [V panic: py2v_unsupported_class_repr_conversion: __repr__ formats a value without the conversion or format spec it asks for]
+class_text_repr_lost	differs	line 1: CPython [Quoted('a')], V [V panic: py2v_unsupported_class_repr_conversion: __repr__ formats a value without the conversion or format spec it asks for]
 comment_unsupported	does-not-compile	undefined ident: `key`
 comp_multi_for_mixed_comprehension	does-not-compile	undefined ident: `x`
 comp_multi_for_mixed_declared	does-not-compile	unknown function: py2v_unsupported_sorted_mixed_numeric_set

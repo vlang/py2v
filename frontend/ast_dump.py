@@ -2456,6 +2456,7 @@ def _node_to_dict(node: ast.AST, mutable_vars: Set[str],
         result["unresolved_init_fields"] = getattr(node, "_unresolved_init_fields", [])
         result["is_protocol"] = _is_protocol_class(node)
         result["type_params"] = _extract_generic_type_params(node)
+        result["repr_text"] = getattr(node, "_repr_text", False)
         # Extract class-level docstring
         if (node.body
                 and isinstance(node.body[0], ast.Expr)
@@ -6114,6 +6115,79 @@ def _lower_dataclass_fields(tree: ast.Module) -> None:
                     if not hasattr(part, "lineno"):
                         ast.copy_location(part, stmt.value)
             stmt.value = value
+
+
+def _lower_class_text(tree: ast.Module, table: Optional[symbols.SymbolTable]) -> None:
+    """Python's `str()` of an instance is its `repr()` unless the class says otherwise, while V
+    prints a struct dump. Decided from the file's own syntax, for a module-level class whose
+    name is bound once, in a file with no star import, no name `str` and no text hook assigned
+    through an attribute:
+
+    - A class with `__repr__` and no `__str__` is marked `_repr_text`: the backend writes the
+      V method `str()`, which `println`, interpolation and array text call, to return it.
+      The class and its bases are undecorated or dataclasses, take no keyword, bind no
+      `__str__` or `__format__` and inherit from nothing but each other, `object`,
+      `NamedTuple`, `Generic` or `ABC`; `__repr__` is one plain method of `self` declared
+      `-> str`, and no method of that name changes its object. So is an undecorated class
+      with one such base and no `__repr__` of its own. The backend refuses the text where
+      the f-strings or `%` formats of `__repr__` lose a conversion or format."""
+    if table is None or any(scope.has_star_import for scope in table.scopes):
+        return
+    hooks = {"__str__", "__format__", "str"}
+    bound: Dict[str, int] = {}
+    for binding in table.bindings:
+        bound[binding.name] = bound.get(binding.name, 0) + 1
+    if "str" in bound or any(
+            isinstance(n, ast.Attribute) and not isinstance(n.ctx, ast.Load)
+            and n.attr in hooks | {"__repr__", "__class__"} for n in ast.walk(tree)):
+        return
+    paths = _stable_import_paths(tree, table)
+    classes = {stmt.name: stmt for stmt in tree.body if isinstance(stmt, ast.ClassDef)
+               and bound.get(stmt.name) == 1 and not table.bindings[stmt._binding].rebound}
+    own = {name: {b.name for b in table.bindings if table.scopes[b.scope]._node is cls}
+           for name, cls in classes.items()}
+
+    def plain(cls: ast.ClassDef) -> bool:
+        return not cls.keywords and all(
+            _qualified_import(d.func if isinstance(d, ast.Call) else d, paths)
+            == "dataclasses.dataclass" for d in cls.decorator_list)
+
+    def unhooked(cls: ast.ClassDef) -> bool:
+        """str() of an instance reaches `object.__str__`, which calls its `__repr__`."""
+        if not plain(cls) or own[cls.name] & hooks:
+            return False
+        for base in cls.bases:
+            base = base.value if isinstance(base, ast.Subscript) else base
+            parent = classes.get(base.id) if isinstance(base, ast.Name) else None
+            if parent is not None and parent is not cls:
+                if not unhooked(parent):
+                    return False
+            elif not (_qualified_import(base, paths) in ("typing.NamedTuple", "typing.Generic", "abc.ABC")
+                      or isinstance(base, ast.Name) and base.id == "object" and "object" not in bound):
+                return False
+        return True
+
+    mutating = _mutating_method_names(tree) if classes else set()
+    for name, cls in classes.items():
+        methods = [s for s in cls.body if getattr(s, "name", "") == "__repr__"]
+        method = methods[0] if len(methods) == 1 else None
+        args = getattr(method, "args", None)
+        if (plain(cls) and isinstance(method, ast.FunctionDef) and not method.decorator_list
+                and not table.bindings[method._binding].rebound and "__repr__" not in mutating
+                and isinstance(method.returns, ast.Name) and method.returns.id == "str"
+                and [a.arg for a in args.posonlyargs + args.args] == ["self"]
+                and not (args.vararg or args.kwarg or args.kwonlyargs)):
+            cls._repr_text = unhooked(cls)
+
+    # a child takes its base's mark, down any number of classes; a dataclass child writes
+    # its own `__repr__`
+    for _ in classes:
+        for name, cls in classes.items():
+            if (not getattr(cls, "_repr_text", False) and "__repr__" not in own[name]
+                    and not cls.decorator_list and len(cls.bases) == 1
+                    and isinstance(cls.bases[0], ast.Name) and cls.bases[0].id in classes
+                    and unhooked(cls) and getattr(classes[cls.bases[0].id], "_repr_text", False)):
+                cls._repr_text = True
 
 
 def _drop_doctest_runs(tree: ast.Module) -> None:
@@ -11652,6 +11726,7 @@ def process_file(file_path: str, project: Optional[ProjectFacts] = None) -> str:
 
     # Lexical bindings on the final scope structure, then the types the code shows
     table = _resolve_bindings(tree)
+    _lower_class_text(tree, table)
     if _select_target_definitions(tree, table, project):
         table = _resolve_bindings(tree)
     siblings = _sibling_summaries(project)

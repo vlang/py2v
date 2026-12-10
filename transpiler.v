@@ -24,6 +24,11 @@ mut:
 	exit_finally_bodies [][]Stmt
 	// Set when an f-string field calls the py2v_format helper.
 	uses_py2v_format bool
+	// text_losses counts the f-string fields and `%` formats emitted without a conversion or
+	// format they asked for; lost_reprs names the classes of this module whose `__repr__`
+	// lost one, which print through a refusal.
+	text_losses int
+	lost_reprs  []string
 	// Maps and state tracked during transpilation
 	current_class_name     string
 	current_classmethod    bool
@@ -604,6 +609,7 @@ pub fn (mut t VTranspiler) visit_module(node Module) string {
 	t.ref_class_emitted = map[string]bool{}
 	t.prescan_ref_classes(node.body)
 	t.helpers_used = []
+	t.lost_reprs = []
 	t.unsupported_sites.clear()
 	t.entry_returns_result = false
 	t.result_wrappers = map[string]string{}
@@ -4996,7 +5002,11 @@ pub fn (mut t VTranspiler) visit_class_def(node ClassDef) string {
 				if has_setter_decorator(fd.decorator_list) {
 					fd.name = 'set_${fd.name}'
 				}
+				losses := t.text_losses
 				emitted := t.visit_function_def(fd)
+				if stmt.name == '__repr__' && t.text_losses > losses {
+					t.lost_reprs << node.name
+				}
 				if fd.decorator_kind in ['staticmethod', 'classmethod'] {
 					static_fns << emitted
 				} else {
@@ -5047,6 +5057,23 @@ pub fn (mut t VTranspiler) visit_class_def(node ClassDef) string {
 		}
 	}
 
+	if node.repr_text {
+		// a class without a `__repr__` of its own reaches its base's through V embedding
+		mut base := ''
+		if node.bases.len == 1 && node.bases[0] is Name {
+			base = (node.bases[0] as Name).id
+		}
+		inherited := !node.body.any(it is FunctionDef && (it as FunctionDef).name == '__repr__')
+		visibility := if t.emit_pub { 'pub fn' } else { 'fn' }
+		if node.name in t.lost_reprs || (inherited && base in t.lost_reprs) {
+			t.lost_reprs << node.name
+			methods << "${visibility} (self ${emitted_name}) str() string {\n\tpanic('py2v_unsupported_class_repr_conversion: __repr__ formats a value without the conversion or format spec it asks for')\n}"
+		} else if text := repr_text_method(methods) {
+			methods << text
+		} else if inherited && base != '' {
+			methods << '${visibility} (self ${emitted_name}) str() string {\n\treturn self.py2v_dunder_repr()\n}'
+		}
+	}
 	mut result := struct_def + equality
 	if methods.len > 0 {
 		result += '\n\n' + methods.join('\n\n')
@@ -5061,6 +5088,22 @@ pub fn (mut t VTranspiler) visit_class_def(node ClassDef) string {
 		}
 	}
 	return result
+}
+
+// repr_text_method writes `str()` for a class whose Python text is its `__repr__`: it returns
+// `py2v_dunder_repr()`. Read off the emitted method, so that both take the same receiver:
+// nothing is written for a `mut` receiver (V calls `str()` on values it cannot change), for
+// a result type or for a method that takes arguments.
+fn repr_text_method(methods []string) ?string {
+	for method in methods {
+		for line in method.split_into_lines() {
+			head := line.all_before(' py2v_dunder_repr() string {')
+			if head != line && head.all_after('pub ').starts_with('fn (self ') {
+				return '${head} str() string {\n\treturn self.py2v_dunder_repr()\n}'
+			}
+		}
+	}
+	return none
 }
 
 // visit_assign emits V code for an Assign statement.
@@ -9904,6 +9947,9 @@ pub fn (mut t VTranspiler) visit_binop(node BinOp) string {
 					values << right
 					value_types << t.infer_expr_type(node.right)
 				}
+				if percent_repr_lost(fmt_str, value_types) {
+					t.text_losses++
+				}
 				return convert_percent_format(fmt_str, values, value_types)
 			}
 		}
@@ -14521,6 +14567,11 @@ fn (mut t VTranspiler) fmtval_segment(node FormattedValue) string {
 			return '\${pyrt.repr(${expr})}'
 		}
 	}
+	// a format spec other than an empty one, and `!r` or `!a` of all but a number or bool
+	if (node.format_spec != none && (fstring_constant_spec(node) or { '?' }) != '')
+		|| (node.conversion in [int(`r`), int(`a`)] && !repr_is_text(t.infer_expr_type(node.value))) {
+		t.text_losses++
+	}
 	if node.format_spec == none {
 		if text := t.native_scalar_text(node.value, expr) {
 			expr = text
@@ -14617,6 +14668,24 @@ fn (mut t VTranspiler) visit_nested_format_fallback(value &Expr, prefix string, 
 	t.add_using('math')
 	t.add_using('math.big as py2v_big')
 	return '${t.runtime_helper_name('format')}(${t.visit_expr(*value)}, ${args})'
+}
+
+// repr_is_text tells whether Python's repr of a value of the V type `typ` is the text an
+// f-string field writes for it: that of an int, a float or a bool.
+fn repr_is_text(typ string) bool {
+	return is_v_int_type(typ) || typ in ['bool', 'f32', 'f64', 'float']
+}
+
+// percent_repr_lost tells whether a `%r` or `%a` of fmt_str formats anything but an int,
+// whose repr is the text convert_percent_format writes.
+fn percent_repr_lost(fmt_str string, value_types []string) bool {
+	for i, piece in fmt_str.replace('%%', '').split('%')[1..] {
+		kind := (if piece.starts_with('(') { piece.all_after(')') } else { piece }).trim_left('-+ #0123456789.')
+		if kind.len > 0 && kind[0] in [`r`, `a`] && !is_v_int_type(value_types[i] or { '' }) {
+			return true
+		}
+	}
+	return false
 }
 
 // fstring_spec_args parses a constant f-string format spec with Python's format
