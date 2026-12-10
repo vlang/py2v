@@ -35,7 +35,7 @@ fn dyn(x Any) Any {
 fn main() {
 	left := py2v_new_cell(dyn(2))
 	alias := left
-	println((if left == alias { 'True' } else { 'False' }).str() + ' ' + (if left != py2v_new_cell(dyn(2)) {
+	println((if left.py2v_equal1(alias) { 'True' } else { 'False' }).str() + ' ' + (if left != py2v_new_cell(dyn(2)) {
 		'True'
 	} else {
 		'False'
