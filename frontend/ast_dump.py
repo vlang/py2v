@@ -2328,6 +2328,29 @@ def _extract_class_declarations(node: ast.ClassDef,
     return decls
 
 
+def _attribute_names(tree: ast.Module, slots: Dict[str, ast.expr]) -> List[str]:
+    """Every name the file may use as an attribute: the backend gives a field or method
+    whose name V rejects a V name that is none of these (`field_spellings`). Keywords
+    count, since a constructor keyword names a field, and so do literal names given
+    to `getattr`, `setattr`, `hasattr` and `delattr`."""
+    names: Set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute):
+            names.add(node.attr)
+        elif isinstance(node, ast.keyword) and node.arg:
+            names.add(node.arg)
+        elif isinstance(node, ast.ClassDef):
+            names.update(_extract_class_declarations(node, slots))
+            names.update(s.name for s in node.body
+                         if isinstance(s, (ast.FunctionDef, ast.AsyncFunctionDef)))
+        elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+              and node.func.id in ("getattr", "setattr", "hasattr", "delattr")
+              and len(node.args) >= 2 and isinstance(node.args[1], ast.Constant)
+              and isinstance(node.args[1].value, str)):
+            names.add(node.args[1].value)
+    return sorted(names)
+
+
 def _extract_class_defaults(node: ast.ClassDef, mutable_vars, redefined,
                             ctx: Optional["AnalysisContext"] = None) -> Dict[str, Any]:
     """Extract default values for class-level fields."""
@@ -2728,6 +2751,7 @@ def _node_to_dict(node: ast.AST, mutable_vars: Set[str],
             and not isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda))]
         result["condition_walrus_names"] = getattr(node, "_condition_walrus_names", [])
         result["module_consts"] = getattr(node, "_module_consts", [])
+        result["attribute_names"] = _attribute_names(node, ctx.slots_by_class)
         result["rebound_functions"] = list(getattr(node, "_rebound_functions", {}).items())
         result["body"] = [_node_to_dict(n, mutable_vars, redefined, ctx) for n in node.body]
         docstring = _extract_docstring(node)

@@ -432,6 +432,67 @@ pub fn escape_leading_underscore(name string) string {
 	return '${rest}${'_'.repeat(lead)}'
 }
 
+// field_spellings gives each name of `names` (a module's `attribute_names`) that has an
+// ASCII capital, which V rejects in a field or method name, a V name: snake case
+// (`polyA` is `poly_a`, `ROW_COUNT` is `row_count`), then escape_leading_underscore as for
+// any field. That name must be no other attribute's V name, no name py2v gives a method
+// of its own (`str`, `set_x`, the hooks') and no V keyword or type name, so a number is
+// added where it would be: `N` beside `n` is `n_2`. Taken in sorted order, so that every
+// site of a module, and every module of a package, agrees.
+pub fn field_spellings(names []string) map[string]string {
+	mut taken := map[string]bool{}
+	mut upper := map[string]bool{}
+	for name in names {
+		if name.bytes().any(it.is_capital()) {
+			upper[name] = true
+		} else {
+			taken[escape_leading_underscore(name)] = true
+			taken['set_${name}'] = true
+		}
+	}
+	for name in python_dunder_method_names.values() {
+		taken[name] = true
+	}
+	for name in ['str', 'len', 'index_set', 'py2v_init'] {
+		taken[name] = true
+	}
+	mut sorted := upper.keys()
+	sorted.sort()
+	mut out := map[string]string{}
+	for name in sorted {
+		stem := snake_case_ascii(name)
+		mut spelling := escape_leading_underscore(stem)
+		for n := 2; taken[spelling] || is_keyword(spelling) || spelling in v_builtin_types
+			|| spelling in v_reserved_idents; n++ {
+			spelling = escape_leading_underscore('${stem}_${n}')
+		}
+		taken[spelling] = true
+		out[name] = spelling
+	}
+	return out
+}
+
+// snake_case_ascii lowers the ASCII capitals of `name`, with `_` before one that starts a
+// word: after a lowercase letter or a digit, or before a lowercase letter after another
+// capital (`HTTPServer` is `http_server`).
+fn snake_case_ascii(name string) string {
+	mut out := []u8{cap: name.len + 4}
+	for i, c in name {
+		if !c.is_capital() {
+			out << c
+			continue
+		}
+		prev := if i > 0 { name[i - 1] } else { u8(`_`) }
+		next := if i + 1 < name.len { name[i + 1] } else { u8(`_`) }
+		if (prev >= `a` && prev <= `z`) || prev.is_digit()
+			|| (prev.is_capital() && next >= `a` && next <= `z`) {
+			out << `_`
+		}
+		out << c + 32
+	}
+	return out.bytestr()
+}
+
 // escape_identifier escapes names that conflict with V keywords or built-in type names.
 pub fn escape_identifier(name string) string {
 	if is_keyword(name) {

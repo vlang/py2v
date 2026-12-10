@@ -15,8 +15,8 @@ pub mut:
 
 pub struct IntList {
 pub mut:
-	NONE           Any
-	REST           &IntListNonEmpty
+	none_2         Any
+	rest_2         &IntListNonEmpty
 	py2v_identity1 []u8 = [u8(0)]
 }
 

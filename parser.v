@@ -184,6 +184,7 @@ fn parse_module(m map[string]json2.Any) !Module {
 		docstring_comment:           docstring
 		condition_walrus_names:      (m['condition_walrus_names'] or { json2.Any([]json2.Any{}) }).as_array().map(it.str())
 		module_consts:               (m['module_consts'] or { json2.Any([]json2.Any{}) }).as_array().map(it.str())
+		attribute_names:             (m['attribute_names'] or { json2.Any([]json2.Any{}) }).as_array().map(it.str())
 		rebound_functions:           rebound
 	}
 }
