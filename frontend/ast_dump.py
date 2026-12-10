@@ -8721,28 +8721,116 @@ def _lower_dynamic_values(tree: ast.Module, table: Optional[symbols.SymbolTable]
                 ret.value = converted(ret.value, sinks[_unparse_expr(fn.returns)])
 
 
-def _constant_display(node: ast.AST, constants: set) -> bool:
-    """Whether a value is built only from literals and names of module constants."""
+def _constant_display(node: ast.AST, constants: set, bound: Optional[frozenset] = None,
+                      facts: Optional[Any] = None) -> bool:
+    """Whether a value is built only from literals and names of module constants.
+
+    With `bound`, the comprehension targets in scope, the value may also be computed: it may
+    call the builtins `_constant_call` accepts, its runtime calls are pure (`_pure_api`), and
+    its operations raise nothing."""
+    def part(child: ast.AST) -> bool:
+        return _constant_display(child, constants, bound, facts)
+
     if getattr(node, "_frozen_literal", False):
         return True
     if isinstance(node, ast.Constant):
         return not isinstance(node.value, (bytes, complex)) and node.value is not Ellipsis
     if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
-        return bool(node.elts) and all(_constant_display(e, constants) for e in node.elts)
+        return bool(node.elts) and all(part(e) for e in node.elts)
     if isinstance(node, ast.Dict):
-        return bool(node.keys) and all(
-            k is not None and _constant_display(k, constants) for k in node.keys) and all(
-            _constant_display(v, constants) for v in node.values)
+        return bool(node.keys) and all(k is not None and part(k) for k in node.keys) and all(
+            part(v) for v in node.values)
     if isinstance(node, ast.UnaryOp):
-        return _constant_display(node.operand, constants)
+        return part(node.operand)
     if isinstance(node, ast.BinOp):
-        return _constant_display(node.left, constants) and _constant_display(node.right, constants)
+        return part(node.left) and part(node.right) and (
+            bound is None or _safe_operation(node.op, node.left, node.right, facts))
     if isinstance(node, ast.Name):
-        return getattr(node, "_binding", None) in constants or node.id == "__name__"
-    if isinstance(node, ast.Call) and getattr(node, "_api", "") and not node.keywords:
+        binding = getattr(node, "_binding", None)
+        return binding in constants or node.id == "__name__" or (
+            bound is not None and binding in bound)
+    if isinstance(node, ast.Call) and getattr(node, "_api", "") and not node.keywords and (
+            bound is None or _pure_api(node)):
         # a runtime library object made once from constants: `logging.getLogger(__name__)`
-        return all(_constant_display(a, constants) for a in node.args)
-    return False
+        return all(part(a) for a in node.args)
+    return bound is not None and isinstance(node, ast.Call) and _constant_call(
+        node, constants, bound, facts)
+
+
+# Builtins a computed module constant may call: they print nothing, and `_constant_call`
+# accepts only arguments for which they raise nothing.
+_CONSTANT_BUILTINS = frozenset(("abs", "chr", "float", "int", "len", "list", "max", "min", "ord",
+                                "pow", "round", "set", "sorted", "str", "sum", "tuple"))
+
+
+def _constant_call(node: ast.Call, constants: set, bound: frozenset, facts: Optional[Any]) -> bool:
+    """A builtin call in a computed module constant, with arguments for which it cannot raise."""
+    func, args = node.func, node.args
+    if (not isinstance(func, ast.Name) or func.id not in _CONSTANT_BUILTINS or node.keywords
+            or getattr(func, "_binding", None) is not None
+            or any(isinstance(a, ast.Starred) for a in args)
+            or not all(_constant_display(a, constants, bound, facts) for a in args)):
+        return False
+    name, count = func.id, len(args)
+    if name == "abs":
+        if count != 1:
+            return False
+        kind = _flat_kind(args[0], facts)
+        if kind == "int":
+            # math.abs(i64_min) silently wraps in V; names can also hold that value.
+            value = _literal_number(args[0])
+            return type(value) is int and -(2**63 - 1) <= value < 2**63
+        return kind in ("float", "bool")
+    if name in ("int", "float"):
+        # never a string, which may not be a number
+        return count == 1 and _flat_kind(args[0], facts) in ("int", "float", "bool") and (
+            name == "float" or _native_int(args[0], facts))
+    if name == "str":
+        # V spells the parts of a container its own way: `[true]`, a tuple in brackets
+        return count == 1 and _flat_kind(args[0], facts) in ("int", "float", "bool", "str")
+    if name == "pow":
+        return count == 2 and _safe_operation(ast.Pow(), args[0], args[1], facts)
+    if name in ("min", "max"):
+        # one argument has to be a display, which is never empty here
+        return count > 1 or count == 1 and isinstance(args[0], (ast.List, ast.Tuple, ast.Set))
+    if name == "ord":
+        return count == 1 and isinstance(args[0], ast.Constant) and isinstance(
+            args[0].value, str) and len(args[0].value) == 1
+    if name == "chr":
+        code = _literal_number(args[0]) if count == 1 else None
+        # V turns an unpaired surrogate into U+FFFD, where Python keeps it (and stops printing it)
+        return isinstance(code, int) and 0 <= code < 0x110000 and not 0xD800 <= code <= 0xDFFF
+    if name == "round" and count == 1:
+        return _native_int(args[0], facts)
+    if name in ("len", "list", "set", "sorted", "sum", "tuple"):
+        # each iterates its argument, which an int is not (`tuple(3)`); `sum` adds numbers only
+        kind = _flat_kind(args[0], facts) if args else ""
+        if kind not in ("str", "list", "tuple", "dict") or name == "sum" and (
+                _item_kind(args[0], facts) not in ("int", "float", "bool") or count == 2
+                and _flat_kind(args[1], facts) not in ("int", "float", "bool")):
+            return False
+    return count == 1 or count == 2 and name in ("round", "sum")
+
+
+def _item_kind(node: ast.AST, facts: Optional[Any]) -> str:
+    """The one kind inference gives the items of a list or tuple, or ""."""
+    type_id = getattr(node, "_assumed", None)
+    if type_id is None:
+        type_id = getattr(node, "_type", None)
+    if facts is None or type_id is None:
+        return ""
+    entry = facts.types[type_id]
+    kinds = {facts.types[i]["k"] if i is not None else "" for i in entry.get("elems") or [
+        entry.get("elem")]}
+    return kinds.pop() if len(kinds) == 1 else ""
+
+
+def _native_int(node: ast.AST, facts: Optional[Any]) -> bool:
+    """Whether `int` or `round` of a number fits a V int: an int, or a written float within
+    its range. V gives the limit for a float beyond it, where Python's int grows."""
+    value = _literal_number(node)
+    return _flat_kind(node, facts) in ("int", "bool") or isinstance(value, float) and (
+        abs(value) < 2.0 ** 63)
 
 
 def _literal_number(node: ast.AST) -> Optional[Union[int, float]]:
@@ -9729,11 +9817,9 @@ def _computed_constant(tree: ast.Module, index: int, binding_id: int, constants:
 
 def _raise_free(value: ast.AST, constants: set, facts: Optional[Any]) -> bool:
     """A value built from literals and `constants` whose runtime calls are pure and whose
-    operations raise nothing, so computing it earlier or later than Python cannot be seen."""
-    return (_constant_display(value, constants)
-            and all(_pure_api(call) for call in ast.walk(value) if getattr(call, "_api", ""))
-            and all(_safe_operation(op.op, op.left, op.right, facts) for op in ast.walk(value)
-                    if isinstance(op, ast.BinOp)))
+    operations and builtin calls raise nothing (`_constant_display` with a scope), so
+    computing it earlier or later than Python cannot be seen."""
+    return _constant_display(value, constants, frozenset(), facts)
 
 
 def _future_statements_first(tree: ast.Module) -> bool:
@@ -9771,16 +9857,37 @@ def _plain_constant(tree: ast.Module, binding_id: int, value: ast.expr, facts: O
 
 def _plain_text(node: ast.AST, unplain: set) -> bool:
     """Whether the strings of a value print alike in V and Python inside a list or dict: each
-    comes, through no call, from a literal with no quote, backslash or unprintable character,
-    or from a constant not in `unplain`."""
+    comes from a literal or a call that keeps text plain (`_plain_string`, `_plain_call`), or
+    from a constant not in `unplain`."""
     for part in ast.walk(node):
-        if isinstance(part, ast.Call) or isinstance(part, ast.Name) and getattr(
-                part, "_binding", None) in unplain:
-            return False
-        if isinstance(part, ast.Constant) and isinstance(part.value, str) and (
-                "'" in part.value or "\\" in part.value or not part.value.isprintable()):
+        if isinstance(part, ast.Name):
+            plain = getattr(part, "_binding", None) not in unplain
+        elif isinstance(part, ast.Call):
+            plain = _plain_call(part)
+        else:
+            plain = not isinstance(part, ast.Constant) or not isinstance(
+                part.value, str) or _plain_string(part.value)
+        if not plain:
             return False
     return True
+
+
+def _plain_call(call: ast.Call) -> bool:
+    """A builtin call whose text, if any, is its arguments' or a plain character: no runtime
+    call."""
+    func = call.func
+    if getattr(call, "_api", "") or not isinstance(func, ast.Name) or (
+            func.id not in _CONSTANT_BUILTINS or getattr(func, "_binding", None) is not None):
+        return False
+    if func.id == "chr":
+        code = _literal_number(call.args[0]) if len(call.args) == 1 else None
+        return isinstance(code, int) and 0 <= code < 0x110000 and _plain_string(chr(code))
+    return True
+
+
+def _plain_string(text: str) -> bool:
+    """Text that V prints inside a list or dict as Python does."""
+    return "'" not in text and "\\" not in text and text.isprintable()
 
 
 def _escaping_bindings(tree: ast.Module) -> set:
