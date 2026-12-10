@@ -221,3 +221,105 @@ def refuse_string_identity(tree, table):
             return self.generic_visit(node)
 
     Refuse().visit(tree)
+
+
+def lower_string_conversions(tree, table):
+    if table is None or table.scopes[0].has_star_import:
+        return
+    nodes = list(ast.walk(tree))
+    evidence = StringSites(nodes, table)
+    parents = {child: parent for parent in nodes for child in ast.iter_child_nodes(parent)}
+
+    reads = {}
+    for node in nodes:
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+            reads.setdefault(binding(node), []).append(node)
+
+    def observes_set(read):
+        parent = parents.get(read)
+        if isinstance(parent, ast.Compare):
+            return (parent.comparators == [read] and isinstance(parent.ops[0], (ast.In, ast.NotIn)))
+        return (isinstance(parent, ast.Call) and parent.args == [read] and not parent.keywords
+                and any(builtin(parent.func, use) for use in ("len", "sorted")))
+
+    def local_set(parent, node):
+        if not (isinstance(parent, ast.Assign) and parent.value is node and len(parent.targets) == 1
+                and isinstance(parent.targets[0], ast.Name)):
+            return False
+        key = binding(parent.targets[0])
+        return evidence.stable.get(key) == 1 and all(observes_set(read) for read in reads.get(key, ()))
+
+    def lower(node):
+        if not node.args or len(node.args) > 2 or not evidence.text(node.args[0]):
+            return node
+        value = node.args[0]
+        parent = parents.get(node)
+        name = next((name for name in ("tuple", "set", "reversed", "enumerate")
+                     if builtin(node.func, name)), "")
+        if not name:
+            return node
+        iteration = isinstance(parent, (ast.For, ast.comprehension)) and parent.iter is node
+        member = (isinstance(parent, ast.Compare) and parent.comparators == [node]
+                  and isinstance(parent.ops[0], (ast.In, ast.NotIn)) and evidence.text(parent.left))
+        call = isinstance(parent, ast.Call) and parent.args == [node] and not parent.keywords
+        if name != "tuple":
+            if (name == "reversed" and (iteration or member)
+                    or name == "enumerate" and iteration and isinstance(parent.target, (ast.Tuple, ast.List))
+                    or name == "set" and (member or local_set(parent, node) or call and any(
+                        builtin(parent.func, use) for use in ("len", "sorted")))):
+                return node
+            return internal_call("unsupported_string_" + name, [], node)
+        if len(node.args) != 1 or node.keywords:
+            return node
+        plain_text_call = (isinstance(parent, ast.Call) and node in parent.args
+                           and any(builtin(parent.func, use) for use in ("print", "str", "repr")))
+        format_field = (call and isinstance(parent.func, ast.Attribute) and parent.func.attr == "format"
+                        and isinstance(parent.func.value, ast.Constant) and parent.func.value.value == "{}")
+        enclosing = parents.get(parent)
+        percent_field = (isinstance(parent, ast.Tuple) and parent.elts == [node]
+                         and isinstance(enclosing, ast.BinOp) and enclosing.right is parent
+                         and isinstance(enclosing.op, ast.Mod) and isinstance(enclosing.left, ast.Constant)
+                         and enclosing.left.value == "%s")
+        if plain_text_call or format_field or percent_field:
+            if type(value) is ast.Constant:
+                return ast.copy_location(ast.Constant(value=repr(tuple(value.value))), node)
+            text = internal_call("string_tuple_text", [value], node)
+            text._runtime_annotation = "string"
+            return text
+        if call and builtin(parent.func, "bool"):
+            length = internal_call("text_length", [value], node)
+            length._runtime_annotation = "int"
+            return ast.copy_location(ast.Compare(left=length, ops=[ast.NotEq()],
+                                                  comparators=[ast.Constant(value=0)]), node)
+        if iteration or member or call and any(builtin(parent.func, use) for use in ("list", "len")):
+            characters = internal_call("text_characters", [value], node)
+            characters._runtime_annotation = "[]string"
+            return characters
+        return internal_call("unsupported_string_tuple", [], node)
+
+    class Lower(ast.NodeTransformer):
+        def visit_Compare(self, node):
+            operands = [node.left, *node.comparators]
+            if (len(node.ops) == 1 and isinstance(node.ops[0], (ast.Eq, ast.NotEq))
+                    and all(isinstance(item, ast.Call) and builtin(item.func, "set")
+                            and len(item.args) == 1 and not item.keywords
+                            and isinstance(item.args[0], (ast.Constant, ast.Name))
+                            and evidence.text(item.args[0]) for item in operands)):
+                # An ordered list of unique code points is an exact key for equality.
+                keys = [internal_call("string_set_key", item.args, item) for item in operands]
+                for key in keys:
+                    key._runtime_annotation = "[]rune"
+                node.left, node.comparators = keys[0], keys[1:]
+            return self.generic_visit(node)
+
+        def visit_Call(self, node):
+            if any(builtin(node.func, use) for use in ("str", "repr", "bool")) and (
+                    len(node.args) == 1 and not node.keywords and isinstance(node.args[0], ast.Call)
+                    and builtin(node.args[0].func, "tuple")):
+                converted = lower(node.args[0])
+                if converted is not node.args[0]:
+                    return converted
+            self.generic_visit(node)
+            return lower(node)
+
+    Lower().visit(tree)

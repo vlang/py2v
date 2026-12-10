@@ -11212,6 +11212,21 @@ fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type
 	if original.api == '__py2v__.unsupported_str_identity' {
 		return t.unsupported_site('str_identity', 'V strings do not retain Python object identity', '')
 	}
+	if original.api in ['__py2v__.unsupported_string_tuple', '__py2v__.unsupported_string_set',
+		'__py2v__.unsupported_string_reversed', '__py2v__.unsupported_string_enumerate'] {
+		kind := original.api.all_after('__py2v__.unsupported_')
+		conversion := kind.all_after('string_')
+		return t.unsupported_site(kind, 'this use of ${conversion}(str) needs Python object semantics', '')
+	}
+	if original.api == '__py2v__.string_set_key' && original.args.len == 1 {
+		obj := as_receiver(t.visit_expr(original.args[0]))
+		return '${t.runtime_helper('distinct')}(${obj}.runes()).sorted()'
+	}
+	if original.api == '__py2v__.string_tuple_text' && original.args.len == 1 {
+		t.add_using('pyrt')
+		obj := as_receiver(t.visit_expr(original.args[0]))
+		return '${t.runtime_helper('tuple_text')}(${obj}.runes().map(it.str()))'
+	}
 	if original.api == '__py2v__.unsupported_unicode_surrogate' && original.args.len == 1
 		&& original.args[0] is Constant && (original.args[0] as Constant).value is string {
 		reason := (original.args[0] as Constant).value as string
