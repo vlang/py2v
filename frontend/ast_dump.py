@@ -9418,7 +9418,8 @@ def _plan_error_propagation(tree: ast.Module, table: Optional[symbols.SymbolTabl
                         ast.Div: ("true_div", "float division by zero" if floating else "division by zero"),
                         ast.FloorDiv: ("float_floor_div", "float floor division by zero") if floating
                         else ("floor_div", "integer division or modulo by zero"),
-                        ast.Mod: ("float_mod", "float modulo") if floating else ("mod", "integer modulo by zero"),
+                        ast.Mod: ("float_mod", "float modulo by zero" if sys.version_info >= (3, 13)
+                                  else "float modulo") if floating else ("mod", "integer modulo by zero"),
                     }[type(node.op)]
                     if sys.version_info >= (3, 15):
                         message = "division by zero"

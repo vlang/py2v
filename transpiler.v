@@ -1490,6 +1490,14 @@ fn (mut t VTranspiler) integer_helper_declaration(kind string, name string) stri
 	}
 }
 
+// float_floor_div_body is Python's float floor division (CPython's float_divmod) of a by a
+// nonzero b.
+const float_floor_div_body = '\tremainder := math.fmod(a, b)\n\tmut quotient := (a - remainder) / b\n' +
+	'\tif remainder != 0 && (remainder < 0) != (b < 0) { quotient-- }\n' +
+	'\tif quotient == 0 { return math.copysign(0.0, a / b) }\n' +
+	'\tfloored := math.floor(quotient)\n' +
+	'\treturn if quotient - floored > 0.5 { floored + 1.0 } else { floored }'
+
 // runtime_helper_declaration returns the V source of the run-time helper `kind`.
 fn (mut t VTranspiler) runtime_helper_declaration(kind string) string {
 	name := t.runtime_helper_name(kind)
@@ -2442,6 +2450,11 @@ fn (mut t VTranspiler) runtime_helper_declaration(kind string) string {
 			'fn ${name}(a f64, b f64) f64 {\n' + '\tif b == 0 {\n' +
 				"\t\tpanic('division by zero')\n" + '\t}\n' + '\treturn a / b\n' + '}'
 		}
+		'float_floor_div' {
+			'fn ${name}(a f64, b f64) f64 {\n' +
+				"\tif b == 0 {\n\t\tpanic('ZeroDivisionError: division by zero')\n\t}\n" +
+				'${float_floor_div_body}\n}'
+		}
 		'checked_true_div', 'checked_floor_div', 'checked_mod', 'checked_float_floor_div',
 		'checked_float_mod' {
 			kind_type := match kind {
@@ -2460,11 +2473,7 @@ fn (mut t VTranspiler) runtime_helper_declaration(kind string) string {
 						'\treturn remainder'
 				}
 				else {
-					'\tremainder := math.fmod(a, b)\n\tmut quotient := (a - remainder) / b\n' +
-						'\tif remainder != 0 && (remainder < 0) != (b < 0) { quotient-- }\n' +
-						'\tif quotient == 0 { return math.copysign(0.0, a / b) }\n' +
-						'\tfloored := math.floor(quotient)\n' +
-						'\treturn if quotient - floored > 0.5 { floored + 1.0 } else { floored }'
+					float_floor_div_body
 				}
 			}
 			'fn ${name}(a ${kind_type}, b ${kind_type}, message string) !${kind_type} {\n${zero}${body}\n}'
@@ -3420,6 +3429,26 @@ fn is_nonzero_numeric_literal(expr Expr) bool {
 fn (mut t VTranspiler) zero_division_refusal() string {
 	return t.unsupported_site('zero_division', 'a float division by zero raises a catchable Python ZeroDivisionError',
 		'')
+}
+
+// float_floor_division returns Python's float `a // b` through the helper, which stops on a
+// zero divisor, when both operands are native numbers and the divisor is not proven nonzero.
+// A literal zero is refused, as V's checker rejected `math.floor(a / 0.0)` before.
+fn (mut t VTranspiler) float_floor_division(divisor Expr, left_type string, right_type string, a string, b string) ?string {
+	numeric := ['f64', 'float', 'int', 'i8', 'i16', 'i64', 'u8', 'u16', 'u32']
+	if left_type !in numeric || right_type !in numeric || t.nonzero_divisor(divisor) {
+		return none
+	}
+	if is_zero_numeric_literal(divisor) {
+		return t.zero_division_refusal()
+	}
+	return '${t.runtime_helper('float_floor_div')}(${float_argument(left_type, a)}, ${float_argument(right_type, b)})'
+}
+
+// float_argument returns `code`, a native number of type `typ`, as V accepts it for an f64
+// parameter.
+fn float_argument(typ string, code string) string {
+	return if typ in ['f64', 'float'] { code } else { as_f64_argument(typ, code) }
 }
 
 // nonzero_divisor reports whether `divisor` is proven nonzero where it is read: a numeric
@@ -6807,6 +6836,9 @@ fn (mut t VTranspiler) visit_aug_assign_once(node AugAssign, op_type string, tar
 		}
 		is_float := left_ann in ['f64', 'float', 'f32'] || right_ann in ['f64', 'float', 'f32']
 		if is_float {
+			if code := t.float_floor_division(node.value, left_ann, right_ann, old, val) {
+				return '${target} = ${code}'
+			}
 			return '${target} = math.floor(${old} / ${paren_right(val, 5)})'
 		}
 		return '${target} = math.divide_floored(${old}, ${val}).quot'
@@ -10713,6 +10745,9 @@ pub fn (mut t VTranspiler) visit_binop(node BinOp) string {
 		t.add_using('math')
 		is_float := left_ann in ['f64', 'float', 'f32'] || right_ann in ['f64', 'float', 'f32']
 		if is_float {
+			if code := t.float_floor_division(*node.right, left_ann, right_ann, left, right) {
+				return code
+			}
 			return 'math.floor(${paren_left(left, 5)} / ${paren_right(right, 5)})'
 		}
 		return 'math.divide_floored(${left}, ${right}).quot'
