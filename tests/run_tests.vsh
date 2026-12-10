@@ -1394,6 +1394,7 @@ for witness in [
 	['set_iteration', '1\n2\n3', 'set iteration'],
 	['set_concat_order', '14', 'set concat order'],
 	['zip_strict', '1:a\ndifferent lengths', 'zip strict'],
+	['nested_format_unsupported', '0101', 'format spec'],
 	['float_sum_integer_argument', 'True', 'unproven float sum'],
 	['float_sum_integer_scalar', '1.5', 'unproven float sum'],
 	['float_sum_boolean_start', '1.5', 'bool sum start'],

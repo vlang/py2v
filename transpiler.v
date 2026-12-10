@@ -1458,6 +1458,85 @@ fn (mut t VTranspiler) runtime_helper_declaration(kind string) string {
 	return diff <= math.abs(rel * b) || diff <= math.abs(rel * a) || diff <= abs
 }'
 		}
+		'bit_length' {
+			bits := t.unsigned_bit_function('bit_length')
+			'fn ${name}[T](value T) int {' + r'
+	$if T is bool {
+		return if value { 1 } else { 0 }
+	} $else $if T is int || T is i64 {
+		x := i64(value)
+		magnitude := if x < 0 { u64(-(x + 1)) + 1 } else { u64(x) }
+		return ' + bits + r'(magnitude)
+	} $else {
+		$compile_error("py2v_unsupported_bit_length: native signed integer required")
+	}
+}'
+		}
+		'is_integer' {
+			'fn ${name}[T](value T) bool {' + r'
+	$if T is f64 {
+		return !math.is_inf(value, 0) && math.trunc(value) == value
+	} $else $if T is int || T is i64 || T is bool {
+		return true
+	} $else {
+		$compile_error("py2v_unsupported_is_integer: native float required")
+	}
+}'
+		}
+		'format_nested_size' {
+			'fn ${name}[T](value T) int {' + r'
+	$if T is int || T is i64 {
+		if value < 0 {
+			panic("negative nested format size")
+		}
+		return int(value)
+	} $else {
+		$compile_error("py2v_unsupported_format_spec: a nested size requires an integer")
+	}
+}'
+		}
+		'format_nested_radix' {
+			radix := t.runtime_helper_name('format_radix')
+			'fn ${name}[T](value T, width int, kind string) string {' + r"
+	$if T is $int {
+		return " + radix + r"(value, '', '', '', true, width, '', -1, kind)
+	} $else {
+		$compile_error('py2v_unsupported_format_spec: radix formatting requires an integer')
+	}
+}"
+		}
+		'format_nested_width' {
+			format := t.runtime_helper_name('format')
+			'fn ${name}[T](value T, width int, kind string) string {' + r'
+	$if T is string {
+		if kind == "d" { panic("invalid string format type") }
+		return ' + format + r"(value, '', '', '', false, width, '', -1, kind)
+	} $else $if T is $int {
+		if kind == 's' { panic('invalid integer format type') }
+		return " + format + r"(value, '', '', '', false, width, '', -1, kind)
+	} $else {
+		$compile_error('py2v_unsupported_format_spec: dynamic width requires string or integer')
+	}
+}"
+		}
+		'format_nested_float', 'format_nested_text' {
+			format := t.runtime_helper_name('format')
+			if kind == 'format_nested_float' {
+				"fn ${name}(value f64, prec int, kind string) string {
+	return ${format}(value, '', '', '', false, 0, '', prec, kind)
+}"
+			} else {
+				'fn ${name}[T](value T, width int, align string) string {' + r'
+	$if T is string {
+		return ' + format + r"(value, '', align, '', false, width, '', -1, 's')
+	} $else $if T is $int {
+		return " + format + r"(value, '', align, '', false, width, '', -1, '')
+	} $else {
+		$compile_error('py2v_unsupported_format_spec: alignment requires string or integer')
+	}
+}"
+			}
+		}
 		'bool_text' {
 			"fn ${name}(value bool) string {\n\treturn if value { 'True' } else { 'False' }\n}"
 		}
@@ -11102,6 +11181,15 @@ fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type
 		value := t.visit_expr_at(*original.func.value, .bit_measure, '')
 		return '${t.unsigned_bit_function(original.func.attr)}(${value})'
 	}
+	if original.func is Attribute && original.api in ['__py2v__.bit_length', '__py2v__.is_integer'] {
+		kind := original.api.all_after('__py2v__.')
+		if kind == 'bit_length' {
+			t.unsigned_bit_function(kind)
+		} else {
+			t.add_using('math')
+		}
+		return '${t.runtime_helper(kind)}(${t.visit_expr(original.func.value)})'
+	}
 	if original.api.starts_with('__py2v__.checked_') && original.api != '__py2v__.checked_text_index' {
 		return t.visit_checked_operation(original)
 	}
@@ -14384,6 +14472,14 @@ fn (mut t VTranspiler) dynamic_text_value(value Expr) bool {
 // fmtval_segment returns the inner interpolation text for one FormattedValue
 // node, to be embedded inside a surrounding single-quoted V string.
 fn (mut t VTranspiler) fmtval_segment(node FormattedValue) string {
+	if raw := node.format_spec {
+		if raw is JoinedStr && raw.values.any(it is FormattedValue) && node.nested_format != 'legacy' {
+			code := t.visit_nested_format(node, raw) or {
+				t.unsupported_site('format_spec', 'unsupported nested f-string format', '')
+			}
+			return '\${${code}}'
+		}
+	}
 	if node.conversion != -1 && t.is_wide_text_source(node.value) {
 		return '\${${t.refuse_wide('f-string conversion of wide-derived text is unproven')}}'
 	}
@@ -14414,6 +14510,96 @@ fn (mut t VTranspiler) fmtval_segment(node FormattedValue) string {
 		}
 	}
 	return '\${${expr}}'
+}
+
+fn (mut t VTranspiler) visit_nested_format(node FormattedValue, raw JoinedStr) ?string {
+	if node.nested_format == 'reject' || node.conversion != -1 || t.comp_depth != 0 {
+		return none
+	}
+	mut field := ?&Expr(none)
+	mut prefix := ''
+	mut suffix := ''
+	for piece in raw.values {
+		if piece is FormattedValue && field == none && piece.conversion == -1
+			&& piece.format_spec == none {
+			field = piece.value
+		} else if piece is Constant && piece.value is string {
+			if field == none {
+				prefix += piece.value as string
+			} else {
+				suffix += piece.value as string
+			}
+		} else {
+			return none
+		}
+	}
+	size := field or { return none }
+	mut flag := suffix
+	kind := if prefix == '' && suffix in ['', 's', 'd'] {
+		'width'
+	} else if prefix == '0' && suffix in ['b', 'o', 'x', 'X'] {
+		t.add_using('strconv')
+		t.runtime_helper('format_radix')
+		'radix'
+	} else if prefix == '.' && suffix in ['f', 'F'] {
+		'float'
+	} else if prefix in ['<', '>', '^'] && suffix in ['', 's'] {
+		flag = prefix
+		'text'
+	} else {
+		return t.visit_nested_format_fallback(node.value, prefix, suffix, size)
+	}
+	if kind != 'radix' {
+		t.uses_py2v_format = true
+		t.add_using('math')
+		t.add_using('math.big as py2v_big')
+	}
+	value := t.visit_expr(node.value)
+	width := '${t.runtime_helper('format_nested_size')}(${t.visit_expr(size)})'
+	return "${t.runtime_helper('format_nested_${kind}')}(${value}, ${width}, '${flag}')"
+}
+
+// Use the existing mini-language parser and formatter for a single dynamic
+// width or precision. The marker is replaced only at the parsed numeric slot.
+fn (mut t VTranspiler) visit_nested_format_fallback(value &Expr, prefix string, suffix string, size &Expr) ?string {
+	const_size := '123456789'
+	spec := prefix + const_size + suffix
+	radix := suffix.ends_with('b') || suffix.ends_with('o') || suffix.ends_with('x') || suffix.ends_with('X')
+	parsed := fstring_spec_args(spec, radix) or { return none }
+	pieces := parsed.split(', ')
+	if pieces.len != 8 || !parsed.contains(', 123456789,') {
+		return none
+	}
+	typ := t.infer_expr_type(*value)
+	if radix {
+		if !is_v_int_type(typ) && typ != 'bool' { return none }
+	} else {
+		if typ == 'string' {
+			if pieces[2] != "''" || pieces[5] != "''" || pieces[7] !in ["''", "'s'"] {
+				return none
+			}
+		} else if is_v_int_type(typ) {
+			if pieces[7] == "'s'" { return none }
+		} else if typ in ['f64', 'f32'] {
+			if pieces[7] !in ["'e'", "'E'", "'f'", "'F'", "'g'", "'G'", "'%'"] {
+				return none
+			}
+		} else {
+			return none
+		}
+	}
+	size_expr := t.visit_expr(*size)
+	width := '${t.runtime_helper('format_nested_size')}(${size_expr})'
+	args := parsed.replace(', 123456789,', ', ${width},')
+	if radix {
+		t.add_using('strconv')
+		x := t.visit_expr_at(*value, .decimal_text, '')
+		return '${t.runtime_helper('format_radix')}(${if typ == 'bool' { 'int(${x})' } else { x }}, ${args})'
+	}
+	t.uses_py2v_format = true
+	t.add_using('math')
+	t.add_using('math.big as py2v_big')
+	return '${t.runtime_helper_name('format')}(${t.visit_expr(*value)}, ${args})'
 }
 
 // fstring_spec_args parses a constant f-string format spec with Python's format

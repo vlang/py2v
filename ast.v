@@ -443,10 +443,11 @@ pub mut:
 
 pub struct FormattedValue {
 pub mut:
-	value       &Expr
-	conversion  int
-	format_spec ?&Expr
-	loc         Location
+	value         &Expr
+	conversion    int
+	format_spec   ?&Expr
+	nested_format string
+	loc           Location
 }
 
 pub struct JoinedStr {

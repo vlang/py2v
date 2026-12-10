@@ -1617,14 +1617,15 @@ fn parse_yield_from(m map[string]json2.Any) YieldFrom {
 // Parse FormattedValue
 fn parse_formatted_value(m map[string]json2.Any) FormattedValue {
 	return FormattedValue{
-		value:       parse_expr(map_field(m, 'value')) or {
+		value:         parse_expr(map_field(m, 'value')) or {
 			&Expr(Constant{
 				value: NoneValue{}
 			})
 		}
-		conversion:  m['conversion'] or { json2.Any(-1) }.int()
-		format_spec: parse_optional_expr(m['format_spec'] or { json2.Any(json2.Null{}) })
-		loc:         parse_location(m)
+		conversion:    m['conversion'] or { json2.Any(-1) }.int()
+		format_spec:   parse_optional_expr(m['format_spec'] or { json2.Any(json2.Null{}) })
+		nested_format: m['nested_format'] or { json2.Any('') }.str()
+		loc:           parse_location(m)
 	}
 }
 
