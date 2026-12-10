@@ -3879,6 +3879,44 @@ def _preserve_untranslated_format_fields(tree: ast.Module) -> None:
             field._nested_format = "legacy"
 
 
+def _inline_local_raises(tree: ast.Module, table: Optional[symbols.SymbolTable]) -> bool:
+    """Inline an adjacent constructor whose local value is read only by raise."""
+    if table is None or any(scope.has_star_import for scope in table.scopes):
+        return False
+    reads: Dict[int, List[ast.Name]] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+            if node.id in {"locals", "vars", "eval", "exec"}:
+                return False
+            if (binding := getattr(node, "_binding", None)) is not None:
+                reads.setdefault(binding, []).append(node)
+    exceptions = _builtin_exception_names()
+    changed = False
+    for owner in list(ast.walk(tree)):
+        for _, statements in ast.iter_fields(owner):
+            if not isinstance(statements, list):
+                continue
+            for index in range(len(statements) - 2, -1, -1):
+                assign, raised = statements[index:index + 2]
+                if not (isinstance(assign, ast.Assign) and len(assign.targets) == 1
+                        and isinstance(assign.targets[0], ast.Name)
+                        and isinstance(assign.value, ast.Call) and isinstance(assign.value.func, ast.Name)
+                        and assign.value.func.id in exceptions
+                        and getattr(assign.value.func, "_binding", None) is None
+                        and isinstance(raised, ast.Raise) and isinstance(raised.exc, ast.Name)):
+                    continue
+                target = assign.targets[0]
+                binding = getattr(target, "_binding", None)
+                if (binding is None or reads.get(binding) != [raised.exc]
+                        or table.bindings[binding].rebound or table.bindings[binding].captured
+                        or table.scopes[table.bindings[binding].scope].kind != "function"):
+                    continue
+                raised.exc = assign.value
+                del statements[index]
+                changed = True
+    return changed
+
+
 def _select_target_definitions(tree, table, project) -> bool:
     """Choose definition branches fixed by the native translation target."""
     if table is None:
@@ -11600,6 +11638,8 @@ def process_file(file_path: str, project: Optional[ProjectFacts] = None) -> str:
     qualified_locals = _qualify_nested_functions(tree, table, project, siblings)
     returned = _return_branch_definitions(tree, table)
     if selected or qualified or qualified_locals or returned:
+        table = _resolve_bindings(tree)
+    if _inline_local_raises(tree, table):
         table = _resolve_bindings(tree)
     _mark_math_members(tree, table)
     _mark_math_operations(tree, table)
