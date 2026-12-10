@@ -90,7 +90,7 @@ fn main() {
 	println(py2v_float_text1(py2v_true_div1(f64(~a), b)))
 	println(py2v_float_text1(py2v_true_div1(f64(a + 1), b)))
 	println(py2v_float_text1(py2v_true_div1(a, f64(b + 1))))
-	println(py2v_float_text1(py2v_true_div1(a, b) / f64(b)))
+	println(py2v_float_text1(py2v_true_div1(py2v_true_div1(a, b), f64(b))))
 	println(py2v_float_text1(math.floor(py2v_true_div1(a, b) / 1)))
 	println(py2v_float_text1(math.pow(2, py2v_true_div1(a, b))))
 	println(py2v_float_text1(py2v_true_div1(f64([1, 2, 3].len), b)))
@@ -98,8 +98,8 @@ fn main() {
 	half := py2v_true_div1(a, b)
 	println(py2v_float_text1(half + 1))
 	println(py2v_float_text1(ratio(1, 4)))
-	println(py2v_float_text1(f64(a) / x))
-	println(py2v_float_text1(x / f64(b)))
+	println(py2v_float_text1(py2v_true_div1(f64(a), x)))
+	println(py2v_float_text1(py2v_true_div1(x, f64(b))))
 	println(py2v_integer_floor_div1(a, b, 'true_division.py:26'))
 	share := fn (a int, b int) int {
 		return a / b

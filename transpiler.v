@@ -18,6 +18,8 @@ mut:
 	comp_depth int
 	// Set inside `%`, `//` and unary `-`, which take no Py2vNumber: max()/min() stay native.
 	extreme_native bool
+	// Names a conditional expression's test proves nonzero in the branch being emitted.
+	nonzero_names []string
 	// Above zero while emitting the body of a `defer` block.
 	defer_depth int
 	// An uncaught SystemExit must execute pending finally bodies before exiting.
@@ -3400,6 +3402,41 @@ fn is_nonzero_int_literal(expr Expr) bool {
 	}
 }
 
+// is_nonzero_numeric_literal reports whether `expr` is an int or float literal other than
+// zero, with or without a sign.
+fn is_nonzero_numeric_literal(expr Expr) bool {
+	if expr is Constant && expr.value is f64 {
+		return expr.value != 0.0
+	}
+	if expr is UnaryOp && (expr.op is USub || expr.op is UAdd) {
+		return is_nonzero_numeric_literal(expr.operand)
+	}
+	return is_nonzero_int_literal(expr)
+}
+
+// zero_division_refusal stops a float division by a literal zero at translation time, where
+// V's checker stopped before: py2v evaluates a default argument or a class attribute later
+// than Python does, so a run-time stop could follow output CPython never prints.
+fn (mut t VTranspiler) zero_division_refusal() string {
+	return t.unsupported_site('zero_division', 'a float division by zero raises a catchable Python ZeroDivisionError',
+		'')
+}
+
+// nonzero_divisor reports whether `divisor` is proven nonzero where it is read: a numeric
+// literal other than zero, or an integer whose bounds exclude zero.
+fn (mut t VTranspiler) nonzero_divisor(divisor Expr) bool {
+	if is_nonzero_numeric_literal(divisor) {
+		return true
+	}
+	if native_integer_type(t.infer_expr_type(divisor)) {
+		bounds := t.native_integer_bounds(divisor)
+		if bounds.low > 0 || bounds.high < 0 {
+			return true
+		}
+	}
+	return divisor is Name && divisor.id in t.nonzero_names
+}
+
 // is_literal_zero_range_step catches a provably zero native range stride.
 // A Python ValueError cannot be represented by the native range lowering.
 fn is_literal_zero_range_step(expr Expr) bool {
@@ -6501,9 +6538,13 @@ pub fn (mut t VTranspiler) visit_aug_assign(node AugAssign) string {
 	// later call could change it, and a negative literal as `x.len - n`, since a later call
 	// could change the length. Non-negative literals stay inline. Reading the containers the
 	// indices select (`grid[i]` in `grid[f()][g()]`) still comes after all of them.
+	// A float `/=` whose divisor may be zero becomes `target = helper(target, val)`.
+	float_div := op_type == 'Div' && t.aug_target_type(*node.target) in ['f64', 'float']
+		&& (right_type in ['f64', 'float', 'Py2vNumber', ''] || is_v_int_type(right_type))
+		&& !t.nonzero_divisor(node.value)
 	mut prelude := []string{}
-	target_node := if (native || op_type in ['Pow', 'FloorDiv']) && can_hoist_indices(*node.target)
-		&& (has_computed_index(*node.target) || rhs_can_run_code) {
+	target_node := if (native || float_div || op_type in ['Pow', 'FloorDiv'])
+		&& can_hoist_indices(*node.target) && (has_computed_index(*node.target) || rhs_can_run_code) {
 		t.index_once(*node.target, mut prelude)
 	} else {
 		*node.target
@@ -6519,7 +6560,16 @@ pub fn (mut t VTranspiler) visit_aug_assign(node AugAssign) string {
 		old = t.new_tmp('old')
 		prelude << '${old} := ${target}'
 	}
-	mut code := t.visit_aug_assign_once(node, op_type, target, val, old)
+	mut code := if float_div {
+		divisor := if right_type in ['f64', 'float', 'Py2vNumber'] {
+			val
+		} else {
+			as_f64_argument(right_type, val)
+		}
+		'${target} = ${t.runtime_helper('true_div')}(${old}, ${divisor})'
+	} else {
+		t.visit_aug_assign_once(node, op_type, target, val, old)
+	}
 	if node.target is Name && target.starts_with('(*') {
 		code = 'unsafe {\n${t.indent_code(code, 1)}\n}'
 	}
@@ -6527,6 +6577,13 @@ pub fn (mut t VTranspiler) visit_aug_assign(node AugAssign) string {
 		return prelude.join('\n') + '\n' + code
 	}
 	return code
+}
+
+// aug_target_type is the type of an augmented assignment's target: its annotation, or the
+// type inferred for it.
+fn (mut t VTranspiler) aug_target_type(target Expr) string {
+	annotation := get_expr_annotation(target)
+	return if annotation != '' { annotation } else { t.infer_expr_type(target) }
 }
 
 // has_list_reference finds shared descriptors underneath a target expression.
@@ -10732,19 +10789,27 @@ pub fn (mut t VTranspiler) visit_binop(node BinOp) string {
 			}
 			return '${t.runtime_helper('true_div')}(${as_f64_argument(left_type, left)}, ${as_f64_argument(right_type, right)})'
 		}
-		// If either operand is float, ensure both are float
-		if left_ann == 'int' && (right_ann == 'f64' || right_ann == 'float') {
-			return 'f64(${left}) ${op} ${paren_right(right, v_prec(op))}'
-		}
-		if (left_ann == 'f64' || left_ann == 'float') && right_ann == 'int' {
-			return '${paren_left(left, v_prec(op))} ${op} f64(${right})'
-		}
-		// If right is float but left annotation is unknown/empty, wrap left in f64 to be safe
-		if (right_ann == 'f64' || right_ann == 'float') && left_ann == '' {
-			return 'f64(${left}) ${op} ${paren_right(right, v_prec(op))}'
-		}
-		if (left_ann == 'f64' || left_ann == 'float') && right_ann == '' {
-			return '${paren_left(left, v_prec(op))} ${op} f64(${right})'
+		// If either operand is float, ensure both are float. Python's float division by
+		// zero raises where V's gives an infinity, so a divisor not proven nonzero goes
+		// through the helper, which stops as Python does.
+		left_float := left_ann in ['f64', 'float']
+		right_float := right_ann in ['f64', 'float']
+		lhs := if right_float && left_ann in ['int', ''] { 'f64(${left})' } else { left }
+		rhs := if left_float && right_ann in ['int', ''] { 'f64(${right})' } else { right }
+		if (left_float && (right_float || right_ann in ['int', '']))
+			|| (right_float && left_ann in ['int', '']) {
+			native := left_float && right_float
+			if native {
+				t.note_any_operator(*node.left, *node.right, left, right)
+			}
+			if is_zero_numeric_literal(*node.right) {
+				return t.zero_division_refusal()
+			}
+			if !t.nonzero_divisor(*node.right)
+				&& !(native && (t.is_any_operand(*node.left) || t.is_any_operand(*node.right))) {
+				return '${t.runtime_helper('true_div')}(${lhs}, ${rhs})'
+			}
+			return '${paren_left(lhs, v_prec(op))} ${op} ${paren_right(rhs, v_prec(op))}'
 		}
 	}
 
@@ -14455,8 +14520,18 @@ pub fn (mut t VTranspiler) visit_ifexp(node IfExp) string {
 	// A bare map at the start of a branch is parsed as a statement block.
 	saved_guard := t.loop_state.guard_conditional_loads
 	t.loop_state.guard_conditional_loads = true
+	saved_nonzero := t.nonzero_names
+	body_nonzero, orelse_nonzero := t.zero_test_names(*node.test)
+	if body_nonzero != '' && t.runs_no_code(node.body) {
+		t.nonzero_names = [...saved_nonzero, body_nonzero]
+	}
 	body := t.ifexp_branch(node.body)
+	t.nonzero_names = saved_nonzero
+	if orelse_nonzero != '' && t.runs_no_code(node.orelse) {
+		t.nonzero_names = [...saved_nonzero, orelse_nonzero]
+	}
 	orelse := t.ifexp_branch(node.orelse)
+	t.nonzero_names = saved_nonzero
 	t.loop_state.guard_conditional_loads = saved_guard
 	if t.is_numeric_choice(node) {
 		if t.emit_pub {
@@ -14469,6 +14544,38 @@ pub fn (mut t VTranspiler) visit_ifexp(node IfExp) string {
 		return 'if ${test} { ${lhs} } else { ${rhs} }'
 	}
 	return 'if ${test} { ${body} } else { ${orelse} }'
+}
+
+// zero_test_names returns the number a conditional test proves nonzero when it holds and
+// the one it proves nonzero when it fails: `x != 0`, `x > 0`, `x < 0` and `x` for the
+// first, `x == 0` and `not x` for the second.
+fn (mut t VTranspiler) zero_test_names(test Expr) (string, string) {
+	if test is UnaryOp && test.op is Not {
+		holds, fails := t.zero_test_names(test.operand)
+		return fails, holds
+	}
+	if test is Name && t.infer_expr_type(test) in ['int', 'f64', 'float'] {
+		return test.id, ''
+	}
+	if test is Compare && test.ops.len == 1 && test.comparators.len == 1 {
+		mut name := *test.left
+		mut zero := test.comparators[0]
+		if name !is Name {
+			name, zero = zero, name
+		}
+		if name !is Name || !is_zero_numeric_literal(zero)
+			|| t.infer_expr_type(name) !in ['int', 'f64', 'float'] {
+			return '', ''
+		}
+		id := (name as Name).id
+		return match test.ops[0] {
+			NotEq { id, '' }
+			Eq { '', id }
+			Gt, Lt { id, '' }
+			else { '', '' }
+		}
+	}
+	return '', ''
 }
 
 fn numeric_choice_result(node FunctionDef) string {

@@ -19,7 +19,7 @@ fn foo() {
 	e1_ := a + d
 	e2_ := a - d
 	e3_ := a * d
-	e4_ := f64(a) / d
+	e4_ := py2v_true_div1(f64(a), d)
 	f_ := -3.0
 	g_ := -a
 }

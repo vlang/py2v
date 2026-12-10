@@ -21,7 +21,7 @@ fn seeded_sum(count int) f64 {
 	for _ in int(0) .. py2v_range_stop1 {
 		values << 2.0
 	}
-	reciprocals := values.map(f64(1) / it)
+	reciprocals := values.map(py2v_true_div1(f64(1), it))
 	return py2v_float_sum1(reciprocals, 0.0, true)
 }
 
@@ -90,6 +90,13 @@ fn py2v_float_sum1(values []f64, start f64, integer_start bool) f64 {
 fn py2v_float_sum_optional1(values []f64, start int) Py2vNumber {
 	if values.len == 0 { return Py2vNumber(start) }
 	return Py2vNumber(py2v_float_sum1(values, f64(start), true))
+}
+
+fn py2v_true_div1(a f64, b f64) f64 {
+	if b == 0 {
+		panic('division by zero')
+	}
+	return a / b
 }
 
 @[inline]
