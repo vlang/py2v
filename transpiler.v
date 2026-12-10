@@ -1416,6 +1416,46 @@ fn (mut t VTranspiler) runtime_helper_declaration(kind string) string {
 		return t.integer_helper_declaration(kind, name)
 	}
 	return match kind {
+		'math_ceil', 'math_trunc' {
+			member := kind.all_after('math_')
+			'fn ${name}[T](x T) int {
+	\$if T is bool {
+		return if x { 1 } else { 0 }
+	} \$else \$if T is int {
+		return x
+	} \$else \$if T is i64 {
+		if x < i64(math.minof[int]()) || x > i64(math.maxof[int]()) {
+			panic("math.${member} result is outside native int range")
+		}
+		return int(x)
+	} \$else \$if T is f64 {
+		rounded := math.${member}(x)
+		limit := -f64(math.minof[int]())
+		if !(rounded >= -limit && rounded < limit) {
+			panic("math.${member} result is outside native int range")
+		}
+		return int(rounded)
+	} \$else {
+		\$compile_error("math.${member} requires a native int or float")
+	}
+}'
+		}
+		'math_isclose' {
+			'fn ${name}(a f64, b f64, first f64, second f64, absolute_first bool) bool {
+	rel, abs := if absolute_first { second, first } else { first, second }
+	if rel < 0 || abs < 0 {
+		panic("math.isclose tolerances must be non-negative")
+	}
+	if a == b {
+		return true
+	}
+	if math.is_inf(a, 0) || math.is_inf(b, 0) {
+		return false
+	}
+	diff := math.abs(b - a)
+	return diff <= math.abs(rel * b) || diff <= math.abs(rel * a) || diff <= abs
+}'
+		}
 		'bool_text' {
 			"fn ${name}(value bool) string {\n\treturn if value { 'True' } else { 'False' }\n}"
 		}
@@ -10941,6 +10981,9 @@ pub fn (mut t VTranspiler) visit_call(original Call) string {
 }
 
 fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type string) string {
+	if original.api.starts_with('__py2v__.math_') {
+		return t.visit_stdlib_math(original)
+	}
 	// A literal Python format string must not silently lose the width,
 	// precision, conversion, or alignment of wide-derived decimal text.
 	if original.func is Attribute && original.func.attr == 'format'
