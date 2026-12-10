@@ -67,6 +67,9 @@ itertools_combinations_try_refusals	does-not-compile	unknown function: combinati
 itertools_count_refusals	does-not-compile	unknown function: count
 itertools_count_underscore	does-not-compile	unknown function: count
 itertools_module_stubs	does-not-compile	for in: cannot index `int literal`
+itertools_product_mutation	differs	line 1: CPython [1 3], V [V panic: py2v_unsupported_list_identity: list aliases cannot be preserved]
+itertools_product_refusals	does-not-compile	unknown function: py2v_unsupported_list_identity_module1
+itertools_product_try_refusals	does-not-compile	unknown function: product
 keyerror_review_args_index	does-not-compile	unknown function: py2v_unsupported_keyerror_args
 list_call_refusal	differs	line 1: CPython [[1, 2]], V [V panic: py2v_unsupported_list_identity: list aliases cannot be preserved]
 list_comprehension_refusal	differs	line 1: CPython [[1, 2, 3]], V [V panic: py2v_unsupported_list_identity: list aliases cannot be preserved]

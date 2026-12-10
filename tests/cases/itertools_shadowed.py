@@ -1,6 +1,6 @@
 """Names of itertools functions that are not itertools' where the call is made."""
 
-from itertools import combinations
+from itertools import combinations, product
 
 
 def own() -> int:
@@ -17,6 +17,8 @@ def library() -> int:
     total = 0
     for a, b in combinations([1, 2, 3], 2):
         total += a * b
+    for c, d in product([1], [2]):
+        total += c + d
     return total
 
 

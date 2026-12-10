@@ -24,6 +24,13 @@ fn library() int {
 		b := py2v_item4[1]
 		total = py2v_integer_add1(total, int(py2v_integer_mul1(a, b, 'itertools_shadowed.py:19', 'multiplication')), 'itertools_shadowed.py:19', 'addition')
 	}
+	py2v_seq5 := py2v_product1([[1], [2]], 1)
+	for py2v_item6 in py2v_seq5 {
+		if py2v_item6.len != 2 { panic('ValueError: wrong number of values to unpack') }
+		c := py2v_item6[0]
+		d := py2v_item6[1]
+		total = py2v_integer_add1(total, int(c + d), 'itertools_shadowed.py:21', 'addition')
+	}
 	return total
 }
 
@@ -92,6 +99,54 @@ fn py2v_integer_mul1(a int, b int, site string, operation string) int {
 		py2v_integer_overflow1(site, operation)
 	}
 	return a * b
+}
+
+struct Py2vProduct1[T] {
+	pools [][]T
+mut:
+	indices []int
+	started bool
+	done    bool
+}
+
+fn py2v_product1[T](pools [][]T, repeat int) Py2vProduct1[T] {
+	if repeat < 0 {
+		panic('ValueError: repeat argument cannot be negative')
+	}
+	mut copies := [][]T{}
+	for _ in 0 .. repeat {
+		for pool in pools {
+			copies << pool.clone()
+		}
+	}
+	return Py2vProduct1[T]{
+		pools:   copies
+		indices: []int{len: copies.len}
+		done:    copies.any(it.len == 0)
+	}
+}
+
+fn (mut c Py2vProduct1[T]) next() ?[]T {
+	if c.done {
+		return none
+	}
+	if c.started {
+		mut i := c.pools.len - 1
+		for i >= 0 {
+			c.indices[i]++
+			if c.indices[i] < c.pools[i].len {
+				break
+			}
+			c.indices[i] = 0
+			i--
+		}
+		if i < 0 {
+			c.done = true
+			return none
+		}
+	}
+	c.started = true
+	return []T{len: c.pools.len, init: c.pools[index][c.indices[index]]}
 }
 
 fn main() {

@@ -1445,7 +1445,7 @@ fn (mut t VTranspiler) runtime_helper_declaration(kind string) string {
 	if kind.starts_with('integer_') || kind.starts_with('numeric_') {
 		return t.integer_helper_declaration(kind, name)
 	}
-	if kind == 'combinations' {
+	if kind in ['combinations', 'product'] {
 		return itertools_helper_declaration(kind, name)
 	}
 	return match kind {

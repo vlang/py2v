@@ -162,6 +162,8 @@ isinstance_types.v	1
 itertools_basic.v	1
 itertools_combinations_try_refusals.v	1
 itertools_module_stubs.v	1
+itertools_product_mutation.v	1
+itertools_product_try_refusals.v	1
 join_string_iterable.v	9
 join_string_iterable_runtime.v	3
 json_runtime.v	3
