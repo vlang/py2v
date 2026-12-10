@@ -1653,8 +1653,8 @@ fn (mut t VTranspiler) runtime_helper_declaration(kind string) string {
 		}
 		'split_whitespace' {
 			'fn ${name}(value string) []string {\n' + r"
-	return value.split_any(' \t\n\r\u000b\u000c\u001c\u001d\u001e\u001f\u0085\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000').filter(it != '')
-}"
+	return value.split_any(WHITESPACE).filter(it != '')
+}".replace('WHITESPACE', python_whitespace_cutset)
 		}
 		'text_is_none' {
 			'fn ${name}(value string) bool {\n\t_ = value\n\treturn false\n}'
@@ -11136,6 +11136,8 @@ fn (t &VTranspiler) propagated_call(code string, local_method bool) string {
 	return '${name}_py${code[open..]}!'
 }
 
+const python_whitespace_cutset = r"' \t\n\r\u000b\u000c\u001c\u001d\u001e\u001f\u0085\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000'"
+
 // runtime_dispatched_methods are the methods of str, list, dict and set that a value of
 // unknown type is most often asked for.
 const runtime_dispatched_methods = ['get', 'items', 'keys', 'values', 'setdefault', 'update', 'pop',
@@ -11856,20 +11858,22 @@ fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type
 			return "pyrt.to_int(pyrt.call_method(pyrt.box(${obj}), '${method}', [${needle}]) or { pyrt.fail(err) })"
 		}
 		match method {
-			'strip' {
-				return '${obj}.trim_space()'
-			}
-			'lstrip' {
-				if vargs.len > 0 {
-					return '${obj}.trim_left(${vargs[0]})'
+			'strip', 'lstrip', 'rstrip' {
+				if node.args.len > 1 || node.keywords.len != 0 || node.args.any(it is Starred) {
+					return t.unsupported_site('string_trim_arguments', 'string trimming accepts one optional positional character set', '')
 				}
-				return '${obj}.trim_left(" \\t\\n\\r")'
-			}
-			'rstrip' {
-				if vargs.len > 0 {
-					return '${obj}.trim_right(${vargs[0]})'
+				side := match method {
+					'lstrip' { 'trim_left' }
+					'rstrip' { 'trim_right' }
+					else { 'trim' }
 				}
-				return '${obj}.trim_right(" \\t\\n\\r")'
+				arg := node.args[0] or { Expr(Constant{ value: NoneValue{} }) }
+				cutset := if arg is Constant && arg.value is NoneValue {
+					python_whitespace_cutset
+				} else {
+					vargs[0]
+				}
+				return '${obj}.${side}(${cutset})'
 			}
 			'find' {
 				if vargs.len > 0 {
