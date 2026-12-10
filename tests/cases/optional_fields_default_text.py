@@ -8,5 +8,5 @@ def get(n: int) -> Node | None:
     return Node(n) if n else None
 
 
-print(get(0), f"{get(0)!r}")
-print(f"{get(2)}".startswith("<__main__.Node object at 0x"))
+print(str(get(0)), repr(get(0)))
+print(str(get(2)).startswith("<__main__.Node object at 0x"))

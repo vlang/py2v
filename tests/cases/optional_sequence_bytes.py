@@ -12,10 +12,12 @@ def show(data: bytes | None) -> None:
     else:
         print("no data")
     print(data, f"[{data}]", "%s" % data, "{}".format(data))
+    print(str(data), repr(data))
 
 
 show(b"it's\n")
 show(b"")
 show(None)
 print(encoded("ab"), encoded(""), f"{encoded('ab')!r}")
+print(str(encoded("ab")), str(encoded("")), repr(encoded("ab")))
 print((encoded("ab"), 1), (encoded(""), 2))

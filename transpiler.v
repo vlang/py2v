@@ -68,6 +68,7 @@ mut:
 	// declared_optional holds the V type a variable was declared with, which tells when it is
 	// an Optional or holds one. var_types follows the values and the annotations instead.
 	declared_optional map[string]string
+	narrowed          []string // names V reads as their values here, under their own None tests
 	// Exact numeric element provenance; []f64 by itself does not prove Python floats.
 	sum_list_kinds            map[string]string
 	sum_float_results         map[string]bool
@@ -8099,6 +8100,26 @@ pub fn (mut t VTranspiler) visit_if(node If) string {
 	return t.visit_if_chain(node, false)
 }
 
+// visit_branch emits the body of an `if`, or its `else`. In the one a None test of a local
+// name guards (`if x is not None:`, the `else` of `if x is None:`) V reads the name as its
+// value unless a statement there binds it again, so a plain value of it is shown as before.
+fn (mut t VTranspiler) visit_branch(node If, orelse bool) string {
+	body := if orelse { node.orelse } else { node.body }
+	test := node.test
+	mut name := ''
+	if test is Compare && test.left is Name && test.comparators.len == 1
+		&& test.comparators[0] is Constant && test.left.id !in t.module_idents
+		&& ((test.ops[0] is IsNot && !orelse) || (test.ops[0] is Is && orelse))
+		&& (test.comparators[0] as Constant).value is NoneValue
+		&& !loop_rebinds(body, test.left.id) {
+		name = test.left.id
+		t.narrowed << name
+	}
+	code := t.visit_body_stmts(body, 1)
+	if name != '' { t.narrowed.pop() }
+	return code
+}
+
 // visit_if_chain emits an if statement; is_elif is set for the `if` that
 // follows `} else ` in an elif chain.
 fn (mut t VTranspiler) visit_if_chain(node If, is_elif bool) string {
@@ -8139,7 +8160,7 @@ fn (mut t VTranspiler) visit_if_chain(node If, is_elif bool) string {
 	} else {
 		buf << 'if ${t.if_condition(node.test)} {'
 	}
-	buf << t.visit_body_stmts(node.body, 1)
+	buf << t.visit_branch(node, false)
 
 	if node.orelse.len > 0 {
 		// Check if it's an elif
@@ -8154,7 +8175,7 @@ fn (mut t VTranspiler) visit_if_chain(node If, is_elif bool) string {
 			}
 		} else {
 			buf << '} else {'
-			buf << t.visit_body_stmts(node.orelse, 1)
+			buf << t.visit_branch(node, true)
 			buf << '}'
 		}
 	} else {

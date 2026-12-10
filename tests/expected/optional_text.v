@@ -110,6 +110,8 @@ fn tagged(name string) ?Tag {
 
 fn show(value ?int, name ?string, flag ?bool) {
 	println('${py2v_optional_text1(value)} ${py2v_optional_text1(name)} ${py2v_optional_text1(flag)}')
+	println(py2v_optional_text1(value) + '|' + py2v_optional_text1(name))
+	println('${py2v_optional_repr1(value)} ${py2v_optional_repr1(name)} ${py2v_optional_repr1(flag)}')
 	println('${py2v_optional_text1(value)} ${py2v_optional_repr1(name)} ${py2v_optional_text1(flag)}')
 	println('${py2v_optional_text1(value)} and ${py2v_optional_text1(name)}')
 	println(('${py2v_optional_repr1(name)}, ${py2v_optional_text1(flag)}, ${py2v_optional_repr1(value)}').str() + ' ' + ('${py2v_optional_repr1(name)}').str())
@@ -128,9 +130,9 @@ fn main_func() {
 	println('${py2v_optional_text1(half(8))} ${py2v_optional_text1(half(7))}')
 	println('${py2v_optional_text1(half(8))} ${py2v_optional_text1(half(7))}')
 	mut ratio := ?f64(none)
-	println('${py2v_optional_text1(ratio)} ${py2v_optional_text1([ratio])}')
+	println('${py2v_optional_text1(ratio)} ${py2v_optional_text1([ratio])} ${py2v_optional_text1(ratio)}')
 	ratio = 2.0
-	println('${py2v_optional_text1(ratio)} ${py2v_optional_text1([ratio])}')
+	println('${py2v_optional_text1(ratio)} ${py2v_optional_text1([ratio])} ${py2v_optional_text1(ratio)}')
 	points := [py2v_new_point(1, 2), py2v_new_point(3, 4)]
 	println('${py2v_optional_text1(find(points, 3))} ${py2v_optional_text1(find(points, 5))}')
 	println(py2v_optional_text1([find(points, 1), find(points, 5)]))
@@ -156,7 +158,7 @@ fn main_func() {
 	flag := true
 	point := py2v_new_point(5, 6)
 	tag := py2v_new_tag('c')
-	println((py2v_optional_text1(flag)).str() + ' ' + (py2v_optional_text1(point)).str() + ' ' + ('${py2v_optional_text1(tag)}').str() + ' ' + (py2v_optional_text1([tag])).str() + ' ' + ('${py2v_optional_text1(flag)} ${py2v_optional_repr1(point)}').str() + ' ' + ('(' + [
+	println((py2v_optional_text1(flag)).str() + ' ' + (py2v_optional_text1(flag)).str() + ' ' + (py2v_optional_text1(point)).str() + ' ' + (py2v_optional_text1(point)).str() + ' ' + ('${py2v_optional_text1(tag)}').str() + ' ' + (py2v_optional_text1([tag])).str() + ' ' + ('${py2v_optional_text1(flag)} ${py2v_optional_repr1(point)}').str() + ' ' + ('(' + [
 		py2v_optional_repr1(flag),
 		py2v_optional_repr1(2.5),
 	].join(', ') + ')').str())
@@ -169,7 +171,7 @@ fn main_func() {
 		print(('${i}:${py2v_optional_text1(h)}').str() + ' ')
 	}
 	println('')
-	println((halves.map('${py2v_optional_text1(it)}')).str() + ' ' + (py2v_optional_text1(halves[1])).str() + ' ' + (py2v_optional_text1(halves[2])).str())
+	println('${halves.map(py2v_optional_text1(it))} ${py2v_optional_text1(halves[1])} ${py2v_optional_text1(halves[2])}')
 	mut sizes := map[string]?int{}
 	sizes['a'] = 1
 	sizes['b'] = none

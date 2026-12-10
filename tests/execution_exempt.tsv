@@ -85,6 +85,7 @@ optional_format_spec	does-not-compile	py2v_unsupported_optional_format_spec: Pyt
 optional_percent_none	differs	line 1: CPython [TypeError: format argument: %d requires a real number, not NoneType], V [py2v unsupported: %d on None requires TypeError]
 optional_sequence_frozenset	does-not-compile	unknown function: py2v_unsupported_optional_sequence_text
 optional_sequence_set	does-not-compile	unknown function: py2v_unsupported_optional_sequence_text
+optional_sequence_set_str	does-not-compile	unknown function: py2v_unsupported_optional_sequence_text
 optional_sequence_tuple	does-not-compile	unknown function: py2v_unsupported_optional_sequence_text
 optional_sequence_tuple_listed	does-not-compile	unknown function: py2v_unsupported_optional_sequence_text
 optional_sequence_tuple_nullable	does-not-compile	unknown function: py2v_unsupported_optional_sequence_text
@@ -139,7 +140,7 @@ try_comprehension	needs-sqlite	V cannot link thirdparty/sqlite.	windows
 try_comprehension_unproven	does-not-compile	undefined ident: `values`
 try_except_runtime	needs-sqlite	V cannot link thirdparty/sqlite.	windows
 try_finally_in_finally_jump	does-not-compile	unknown function: py2v_unsupported_jump_out_of_try_finally_inside_finally
-typing_constructs	does-not-compile	Option type `int` cannot be called directly, you should unwrap it first
+typing_constructs	differs	Line 1: CPython prints 42. V prints Any(Value(42)), the str() of a Union[int, str] parameter.
 unresolved_qualified_call	needs-dependency	Imports the intentionally unavailable module.
 unsupported_closure_capture	does-not-compile	unknown function: py2v_unsupported_closure_forward_capture
 unsupported_expression_walrus	does-not-compile	unknown function: py2v_unsupported_assignment_expression

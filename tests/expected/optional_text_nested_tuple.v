@@ -84,4 +84,8 @@ fn main() {
 		'(' + [py2v_optional_repr1(f(0)), py2v_optional_repr1('a')].join(', ') + ')',
 		py2v_optional_repr1(2.5),
 	].join(', ') + ')').str())
+	println('(' + [py2v_optional_repr1(f(1)),
+		'(' + [py2v_optional_repr1(f(2)), py2v_optional_repr1(f(0))].join(', ') + ')'].join(', ') + ')')
+	println('(' + [py2v_optional_repr1(f(1)),
+		'(' + [py2v_optional_repr1(f(2)), py2v_optional_repr1(f(0))].join(', ') + ')'].join(', ') + ')')
 }

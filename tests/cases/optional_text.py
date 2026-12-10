@@ -58,6 +58,8 @@ def tagged(name: str) -> Tag | None:
 
 def show(value: int | None, name: str | None, flag: bool | None) -> None:
     print(value, name, flag)
+    print(str(value) + "|" + str(name))
+    print(repr(value), repr(name), repr(flag))
     print(f"{value} {name!r} {flag}")
     print("%s and %s" % (value, name))
     print("%r, %s, %r" % (name, flag, value), "%r" % name)
@@ -72,14 +74,14 @@ def main() -> None:
     print(half(8), half(7))
     print(f"{half(8)} {half(7)}")
     ratio: float | None = None
-    print(ratio, [ratio])
+    print(ratio, [ratio], str(ratio))
     ratio = 2.0
-    print(ratio, [ratio])
+    print(ratio, [ratio], str(ratio))
 
     points = [Point(1, 2), Point(3, 4)]
     print(find(points, 3), find(points, 5))
     print([find(points, 1), find(points, 5)])
-    print(f"{find(points, 1)!r} {find(points, 1)}")
+    print(repr(find(points, 1)), str(find(points, 1)))
     print(tagged("a"), tagged(""), [tagged("b")])
 
     shelf = Shelf(4, None)
@@ -98,7 +100,7 @@ def main() -> None:
     flag: bool | None = True
     point: Point | None = Point(5, 6)
     tag: Tag | None = Tag("c")
-    print(flag, point, f"{tag}", [tag], "%s %r" % (flag, point), (flag, 2.5))
+    print(flag, str(flag), point, str(point), f"{tag}", [tag], "%s %r" % (flag, point), (flag, 2.5))
 
     halves: list[int | None] = [half(n) for n in range(4)]
     for h in halves:
@@ -107,7 +109,7 @@ def main() -> None:
     for i, h in enumerate(halves):
         print(f"{i}:{h}", end=" ")
     print()
-    print([f"{h}" for h in halves], halves[1], halves[2])
+    print([str(h) for h in halves], halves[1], halves[2])
     sizes: dict[str, int | None] = {}
     sizes["a"] = 1
     sizes["b"] = None

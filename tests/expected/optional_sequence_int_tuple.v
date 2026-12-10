@@ -14,6 +14,24 @@ fn show(pair ?[2]int, run ?[]int) {
 		println('no run')
 	}
 	println((py2v_optional_int_tuple_text1(pair)).str() + ' ' + (py2v_optional_int_tuple_text1(run)).str() + ' ' + ('[${py2v_optional_int_tuple_text1(pair)}] [${py2v_optional_int_tuple_text1(run)}]').str() + ' ' + ('${py2v_optional_int_tuple_text1(run)}').str() + ' ' + ('${py2v_optional_int_tuple_text1(pair)}').str())
+	println('${py2v_optional_int_tuple_text1(pair)} ${py2v_optional_int_tuple_text1(run)}')
+}
+
+fn py2v_int_tuple_text1[T](values T) string {
+	mut items := []string{cap: values.len}
+	for value in values {
+		items << value.str()
+	}
+	trailing := if values.len == 1 { ',' } else { '' }
+	return '(' + items.join(', ') + trailing + ')'
+}
+
+fn py2v_optional_int_tuple_text1[T](value T) string {
+	$if T is $option {
+		return if v := value { py2v_int_tuple_text1(v) } else { 'None' }
+	} $else {
+		return py2v_int_tuple_text1(value)
+	}
 }
 
 fn py2v_optional_repr1[T](value T) string {
@@ -54,28 +72,12 @@ fn py2v_optional_repr1[T](value T) string {
 	}
 }
 
-fn py2v_int_tuple_text1[T](values T) string {
-	mut items := []string{cap: values.len}
-	for value in values {
-		items << value.str()
-	}
-	trailing := if values.len == 1 { ',' } else { '' }
-	return '(' + items.join(', ') + trailing + ')'
-}
-
-fn py2v_optional_int_tuple_text1[T](value T) string {
-	$if T is $option {
-		return if v := value { py2v_int_tuple_text1(v) } else { 'None' }
-	} $else {
-		return py2v_int_tuple_text1(value)
-	}
-}
-
 fn main() {
 	show([1, -2], [3, 4, 5])
 	show([0, 0], [7])
 	show(none, none)
 	println((py2v_optional_int_tuple_text1(span(1))).str() + ' ' + (py2v_optional_int_tuple_text1(span(0))).str() + ' ' + ('${py2v_optional_int_tuple_text1(span(2))}').str() + ' ' + ('${py2v_optional_int_tuple_text1(span(3))}').str() + ' ' + ('${py2v_optional_int_tuple_text1(span(4))}').str())
+	println('${py2v_optional_int_tuple_text1(span(1))} ${py2v_optional_int_tuple_text1(span(0))} ${py2v_optional_int_tuple_text1(span(2))}')
 	println(('(' + [py2v_optional_int_tuple_text1(span(1)), py2v_optional_repr1(2)].join(', ') + ')').str() + ' ' + ('(' + [
 		py2v_optional_int_tuple_text1(span(0)),
 		py2v_optional_repr1(3),

@@ -10,6 +10,7 @@ fn evens(n int) ?[]int {
 
 fn show(items ?[]int) {
 	println((py2v_optional_text1(items)).str() + ' ' + ('<${py2v_optional_text1(items)}>').str() + ' ' + ('${py2v_optional_text1(items)}').str() + ' ' + ('${py2v_optional_text1(items)}').str())
+	println('${py2v_optional_text1(items)} ${py2v_optional_repr1(items)}')
 	if items != none {
 		println((py2v_optional_text1(items)).str() + ' ' + ('<${py2v_optional_text1(items)}>').str())
 	}

@@ -58,8 +58,8 @@ fn py2v_string_affix1(text string, candidate string, start i64, end i64, suffix 
 }
 
 fn main() {
-	println((py2v_optional_default_object_text1(get(0))).str() + ' ' + ('${py2v_optional_default_object_text1(get(0))}').str())
-	println(if py2v_string_affix1('${py2v_optional_default_object_text1(get(2))}', '<__main__.Node object at 0x', 0, 9223372036854775807, false) {
+	println('${py2v_optional_default_object_text1(get(0))} ${py2v_optional_default_object_text1(get(0))}')
+	println(if py2v_string_affix1(py2v_optional_default_object_text1(get(2)), '<__main__.Node object at 0x', 0, 9223372036854775807, false) {
 		'True'
 	} else {
 		'False'

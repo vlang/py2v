@@ -24,5 +24,5 @@ def boxed(n: int) -> Box | None:
     return Box(n) if n else None
 
 
-print(get(0), boxed(1), f"{get(0)!r}")
+print(get(0), boxed(1), f"{get(0)!r}", str(get(0)), repr(get(0)))
 print(f"{get(2)}".startswith("<__main__._Box object at 0x"))
