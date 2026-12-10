@@ -19,6 +19,7 @@ fn receiver_root(expr Expr) string {
 // function of the program or a method that changes its receiver. The names such a call
 // may change go to `changed`: the receiver of a container method that changes it or of a
 // method of the program declared `mut self`, and an argument a function takes as `mut`.
+// An empty entry marks an effect the callback cannot preserve.
 fn (t &VTranspiler) effect_calls(exprs []Expr, mut changed []string) bool {
 	mut found := false
 	for expr in exprs {
@@ -54,8 +55,8 @@ fn (t &VTranspiler) effect_calls(exprs []Expr, mut changed []string) bool {
 				effects++
 			}
 		}
-		if effects > 1 && (expr is Call || expr is BinOp || expr is Compare
-			|| expr is List || expr is Tuple || expr is Dict || expr is Subscript) {
+		if (effects > 0 && expr is Subscript) || (effects > 1 && (expr is Call || expr is BinOp
+			|| expr is Compare || expr is List || expr is Tuple || expr is Dict)) {
 			changed << ''
 		}
 		found = effects > 0 || found
@@ -73,8 +74,8 @@ fn (mut t VTranspiler) nested_comprehension_refusal() string {
 }
 
 // comprehension_item_type is the V type of the items of the loop `gen`, or '' where its
-// iterable is not an array of a known type. V passes an item of any integer type to a
-// closure parameter of another integer type, so `int` is the one integer type named.
+// iterable is not an array of a known type. Require native int for integer parameters
+// because V can implicitly convert between integer widths at the callback boundary.
 fn (mut t VTranspiler) comprehension_item_type(gen Comprehension) string {
 	mut typ := t.infer_expr_type(gen.iter)
 	if typ == '' && gen.iter is Call && gen.iter.func is Name && gen.iter.func.id == 'range'
@@ -103,6 +104,9 @@ fn (mut t VTranspiler) comprehension_item_type(gen Comprehension) string {
 // sum type or option. An enclosed list or set comprehension is an array of its element,
 // and V converts no array, map or reference.
 fn (mut t VTranspiler) closure_value_type(elt Expr, in_array bool) string {
+	if elt is Subscript && elt.slice is Slice {
+		return t.closure_value_type(*elt.value, in_array)
+	}
 	if elt is Tuple && elt.elts.len > 0 {
 		item := t.closure_value_type(elt.elts[0], true)
 		return if item != '' && elt.elts.all(t.closure_value_type(it, true) == item) {
@@ -135,10 +139,63 @@ fn (mut t VTranspiler) closure_value_type(elt Expr, in_array bool) string {
 		annotation == 'float' { 'f64' }
 		else { t.infer_expr_type(elt) }
 	}
-	if in_array || typ in ['int', 'bool', 'string'] || typ.starts_with('[]')
+	if (in_array && typ != 'f64') || typ in ['int', 'bool', 'string'] || typ.starts_with('[]')
 		|| typ.starts_with('map[') || typ.starts_with('&pyrt.ListRef[') {
 		return typ
 	}
 	float := typ == 'f64' && python_number_kind(t, elt, t.sum_list_kinds) == 'float'
 	return if float { typ } else { '' }
+}
+
+fn (mut t VTranspiler) item_closure(target string, item_type string, parts []Expr, mode string) ?string {
+	t.nested_comprehension_depth++
+	defer { t.nested_comprehension_depth-- }
+	saved_types := t.var_types.clone()
+	saved_renames := t.renamed_idents.clone()
+	saved_scope := t.scope_idents.clone()
+	defer {
+		t.var_types = saved_types
+		t.renamed_idents = saved_renames
+		t.scope_idents = saved_scope
+	}
+	t.var_types[target] = item_type
+	result_type := if mode == 'map' { t.closure_value_type(parts[0], false) } else { 'bool' }
+	if result_type == '' {
+		return none
+	}
+	mut captures := []string{}
+	for part in parts {
+		t.map_comprehension_captures(part, [target], mut captures)
+	}
+	mut changed := []string{}
+	t.effect_calls(parts, mut changed)
+	if changed.any(it != 'self' || !t.mut_receiver) {
+		return none
+	}
+	captures = captures.map(if it == 'self' && t.mut_receiver { 'mut self' } else { it })
+	capture := if captures.len > 0 { ' [${captures.join(', ')}]' } else { '' }
+	item := t.new_tmp('comp_item')
+	t.renamed_idents[target] = item
+	t.scope_idents[item] = target
+	mut texts := parts.map(t.visit_expr(it))
+	if mode in ['all', 'any'] {
+		value := parts.last()
+		last := texts.pop()
+		truth := if is_bool_test(value) || t.infer_expr_type(value) == 'bool' {
+			last
+		} else {
+			'${t.runtime_helper('truth')}(${last})'
+		}
+		values := t.new_tmp('comp_values')
+		all := mode == 'all'
+		test := if all { '!(${truth})' } else { truth }
+		mut body := 'for ${item} in ${values} {\n'
+		for guard in texts {
+			body += '\t\tif !(${guard}) { continue }\n'
+		}
+		body += '\t\tif ${test} { return ${!all} }\n\t}\n\treturn ${all}'
+		return 'fn${capture} (${values} []${item_type}) bool {\n\t${body}\n}'
+	}
+	body := join_conditions(texts, '&&')
+	return 'fn${capture} (${item} ${item_type}) ${result_type} {\n\treturn ${body}\n}'
 }

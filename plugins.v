@@ -567,6 +567,11 @@ fn (mut t VTranspiler) native_scalar_text(expr Expr, code string) ?string {
 		}
 	}
 	typ := t.infer_expr_type(expr)
+	if typ.starts_with('[]') && typ.ends_with(']bool') && (expr is ListComp
+		|| (expr is Name && expr.loc.text_shape == 'nested_display')) {
+		t.add_using('pyrt')
+		return 'pyrt.str(pyrt.box(${code}))'
+	}
 	if typ == 'bool' {
 		return '${t.runtime_helper('bool_text')}(${code})'
 	}
@@ -1223,6 +1228,7 @@ fn python_number_kind(t &VTranspiler, expr Expr, bindings map[string]string) str
 	if literal != 'unknown' { return literal }
 	match expr {
 		Name {
+			if expr.loc.text_shape == 'cast_float' { return 'float' }
 			return match bindings[expr.id] {
 				'float_value' { 'float' }
 				'int_value' { 'int' }
@@ -2320,6 +2326,23 @@ fn build_typed_lambda_closure(mut t VTranspiler, lam Lambda, iter Expr) string {
 // Handle all() and any(). V accepts `.all(it)` for bools only; other elements go through
 // `truth`, Python's truth value for the element type V instantiates (a bool as itself).
 fn visit_all_any(mut t VTranspiler, node Call, args []string, method string) (string, bool) {
+	if node.args.len == 1 && node.args[0] is GeneratorExp {
+		comp := node.args[0] as GeneratorExp
+		if comp.generators.len == 1 && comp.generators[0].nested_scope != '' {
+			gen := comp.generators[0]
+			item_type := t.comprehension_item_type(gen)
+			if gen.target !is Name || item_type == '' || gen.nested_scope.contains('refuse') {
+				return t.nested_comprehension_refusal(), true
+			}
+			source := t.visit_expr(gen.iter)
+			mut parts := gen.ifs.clone()
+			parts << *comp.elt
+			predicate := t.item_closure((gen.target as Name).id, item_type, parts, method) or {
+				return t.nested_comprehension_refusal(), true
+			}
+			return '(${predicate})(${source})', true
+		}
+	}
 	if node.args.len == 1 && node.args[0] is List && (node.args[0] as List).elts.len == 0 {
 		return if method == 'all' { 'true' } else { 'false' }, true
 	}

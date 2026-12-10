@@ -251,6 +251,7 @@ mut_inplace_methods.v	1
 named_enum_lookup.v	5
 native_list_index.v	6
 native_map_types.v	13
+nested_comprehension_values.v	2
 nested_dict.v	1
 nested_untyped_dict.v	20
 numeric_choice_dynamic.v	5

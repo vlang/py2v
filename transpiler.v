@@ -55,6 +55,9 @@ mut:
 	recursive_int_results  map[string]bool
 	// Methods whose receiver must be `mut` in V, keyed ClassName_method.
 	mut_receiver_methods map[string]bool
+	// Receiver and scope information for named comprehension callbacks.
+	mut_receiver               bool
+	nested_comprehension_depth int
 	// Constructor factories mark an emitted fallback parameter here.
 	generated_code_has_any_type bool
 	uses_any_operators          bool
@@ -2509,6 +2512,9 @@ fn (mut t VTranspiler) runtime_helper_declaration(kind string) string {
 				'\tif cause := data.cause { return cause.msg() }\n' +
 				"\treturn 'None'\n}"
 		}
+		'native_list_get' {
+			'fn ${name}[T](items []T, i int) T {\n\treturn items[if i < 0 { items.len + i } else { i }]\n}'
+		}
 		'checked_list_index' {
 			'fn ${name}[T](items []T, index int) !T {\n' +
 				'\tposition := if index < 0 { items.len + index } else { index }\n' +
@@ -4416,6 +4422,9 @@ pub fn (mut t VTranspiler) visit_function_def(node FunctionDef) string {
 	previous_return_names := t.integer_return_names
 	t.integer_return_names = []
 	defer { t.integer_return_names = previous_return_names }
+	previous_mut_receiver := t.mut_receiver
+	t.mut_receiver = false
+	defer { t.mut_receiver = previous_mut_receiver }
 	if !node.is_class_method && !node.is_nested {
 		mut args := node.args.posonlyargs.clone()
 		args << node.args.args
@@ -4616,6 +4625,7 @@ pub fn (mut t VTranspiler) visit_function_def(node FunctionDef) string {
 			}
 		}
 		if use_mut_recv {
+			t.mut_receiver = true
 			signature << '(mut self ${emitted_receiver})'
 		} else if node.class_name in t.ref_classes {
 			// `return self` and `node = self` hand out the object, not a copy.
@@ -14231,7 +14241,7 @@ pub fn (mut t VTranspiler) visit_subscript(node Subscript) string {
 	}
 	if node.slice is Slice && (receiver_type.starts_with('[]') || receiver_type == 'string') {
 		slice := node.slice as Slice
-		if slice.step != none || receiver_type == 'string' {
+		if slice.step != none || receiver_type == 'string' || t.nested_comprehension_depth > 0 {
 			step := if stride := slice.step { t.visit_expr(stride) } else { '1' }
 			lower := if bound := slice.lower { t.visit_expr(bound) } else { '?int(none)' }
 			upper := if bound := slice.upper { t.visit_expr(bound) } else { '?int(none)' }
@@ -14353,6 +14363,10 @@ pub fn (mut t VTranspiler) visit_subscript(node Subscript) string {
 	}
 
 	mut index := t.visit_expr(node.slice)
+	if t.nested_comprehension_depth > 0 && receiver_type.starts_with('[]')
+		&& node.slice !is Constant && t.infer_expr_type(node.slice) == 'int' {
+		return '${t.runtime_helper('native_list_get')}[${receiver_type[2..]}](${value}, ${index})'
+	}
 	if t.infer_expr_type(node.slice) in ['u64', 'bool'] {
 		container := t.infer_expr_type(node.value)
 		if container.starts_with('[]') || container in ['string', 'array'] {
@@ -15053,6 +15067,15 @@ pub fn (mut t VTranspiler) visit_dict_comp(node DictComp) string {
 		t.integer_item_names = saved_items
 		t.integer_item_spine = saved_spine
 	}
+	if node.generators.len > 0 && node.generators[0].nested_scope != '' {
+		gen := node.generators[0]
+		if node.generators.len != 1 || gen.nested_scope.contains('refuse') {
+			return t.nested_comprehension_refusal()
+		}
+		return t.visit_ordered_comprehension(node.value, gen, *node.key) or {
+			t.nested_comprehension_refusal()
+		}
+	}
 	if code := t.visit_map_items_comprehension(node.generators, node.value, *node.key) {
 		return code
 	}
@@ -15144,17 +15167,26 @@ fn (mut t VTranspiler) visit_generator_exp_impl(elt Expr, generators []Comprehen
 		t.integer_item_names = saved_items
 		t.integer_item_spine = saved_spine
 	}
+	gen := generators[0]
+	scope := gen.nested_scope
+	nested := scope.contains('filter') || scope.contains('element') || scope.contains('iterable')
+	if scope.contains('refuse') || (nested && (generators.len != 1 || gen.target !is Name || gen.is_async))
+		|| scope.contains('capture') && generators.len != 1 {
+		return t.nested_comprehension_refusal()
+	}
+	t.nested_comprehension_depth += int(scope != '')
+	defer { t.nested_comprehension_depth -= int(scope != '') }
 	saved_declared_optional := t.declared_optional.clone()
 	defer { t.declared_optional = saved_declared_optional }
-	for gen in generators { t.declare_element(gen.target, gen.iter) }
+	for loop in generators { t.declare_element(loop.target, loop.iter) }
 	if code := t.visit_map_items_comprehension(generators, elt, none) {
 		return code
 	}
 
 	// If any if-clause in any generator contains a walrus (NamedExpr), expand to
 	// an IIFE for-loop so V's type-safe closures are not required.
-	for gen in generators {
-		for if_clause in gen.ifs {
+	for loop in generators {
+		for if_clause in loop.ifs {
 			if has_walrus_in_expr(if_clause) {
 				return t.visit_generator_exp_impl_walrus(elt, generators)
 			}
@@ -15165,15 +15197,29 @@ fn (mut t VTranspiler) visit_generator_exp_impl(elt Expr, generators []Comprehen
 	if contains_condition_walrus(elt) {
 		return t.visit_generator_exp_impl_walrus(elt, generators)
 	}
-	gen := generators[0]
-	if generators.len == 1 && gen.ifs.len > 0 && elt !is Constant
+	if scope == '' && generators.len == 1 && gen.ifs.len > 0 && elt !is Constant
 		&& !(elt is Name && gen.target is Name && elt.id == gen.target.id)
 		&& !comprehension_uses_runtime(elt) && !gen.ifs.any(comprehension_uses_runtime(it))
 		&& (t.comprehension_calls_local_function(elt)
 			|| gen.ifs.any(t.comprehension_calls_local_function(it))) {
-		if code := t.visit_ordered_comprehension(elt, gen) {
+		if code := t.visit_ordered_comprehension(elt, gen, none) {
 			return code
 		}
+	}
+
+	item_type := if nested { t.comprehension_item_type(gen) } else { '' }
+	if nested && item_type == '' {
+		return t.nested_comprehension_refusal()
+	}
+	mut changed := []string{}
+	if scope != '' && t.effect_calls([elt], mut changed) && t.effect_calls(gen.ifs, mut changed) {
+		if changed.len > 0 {
+			return t.nested_comprehension_refusal()
+		}
+		code := t.visit_ordered_comprehension(elt, gen, none) or {
+			return t.nested_comprehension_refusal()
+		}
+		return if count { '${as_receiver(code)}.len' } else { code }
 	}
 
 	// Check if the iter is a range() call - need special handling
@@ -15198,6 +15244,9 @@ fn (mut t VTranspiler) visit_generator_exp_impl(elt Expr, generators []Comprehen
 		// iterating a dict visits its keys
 		result = '${as_receiver(result)}.keys()'
 	}
+	if scope.contains('unused') {
+		result = '${as_receiver(result)}[..0]'
+	}
 
 	// Comprehension targets shadow outer locals, while captured outer locals
 	// are read conditionally inside each iteration.
@@ -15214,7 +15263,14 @@ fn (mut t VTranspiler) visit_generator_exp_impl(elt Expr, generators []Comprehen
 
 	// Apply filters - need to use 'it' for the element reference
 	mut filters := []string{}
-	for if_clause in generators[0].ifs {
+	closure_filter := scope.contains('filter')
+	if closure_filter {
+		filters << t.item_closure((gen.target as Name).id, item_type, gen.ifs, 'filter') or {
+			return t.nested_comprehension_refusal()
+		}
+	}
+	plain_filters := if closure_filter { []Expr{} } else { generators[0].ifs }
+	for if_clause in plain_filters {
 		mut filter_expr := t.visit_expr(if_clause)
 		// Replace target variable with 'it' for filter lambda
 		filter_expr = if is_comp_identifier(target) {
@@ -15225,13 +15281,19 @@ fn (mut t VTranspiler) visit_generator_exp_impl(elt Expr, generators []Comprehen
 		filters << filter_expr
 	}
 	if filters.len > 0 {
-		predicate := join_conditions(filters, '&&')
+		predicate := if closure_filter { filters[0] } else { join_conditions(filters, '&&') }
 		if count {
 			return '${as_receiver(result)}.count(${predicate})'
 		}
 		result = '${as_receiver(result)}.filter(${predicate})'
 	}
 
+	if scope.contains('element') {
+		element := t.item_closure((gen.target as Name).id, item_type, [elt], 'map') or {
+			return t.nested_comprehension_refusal()
+		}
+		return '${as_receiver(result)}.map(${element})'
+	}
 	// Apply map - need to use 'it' for the element reference
 	mut map_expr := t.visit_expr(elt)
 	// Replace target variable with 'it' for map lambda
@@ -15274,7 +15336,7 @@ fn comprehension_propagates(expr Expr) bool {
 }
 
 // visit_ordered_comprehension emits one loop for a filter and its value expression.
-fn (mut t VTranspiler) visit_ordered_comprehension(elt Expr, gen Comprehension) ?string {
+fn (mut t VTranspiler) visit_ordered_comprehension(elt Expr, gen Comprehension, key ?Expr) ?string {
 	if gen.target !is Name || gen.is_async {
 		return none
 	}
@@ -15290,48 +15352,104 @@ fn (mut t VTranspiler) visit_ordered_comprehension(elt Expr, gen Comprehension) 
 	if typ !in ['[]int', '[]i64', '[]f64', '[]string', '[]bool', '[]u8'] {
 		return none
 	}
+	active := gen.nested_scope != ''
 	source_expr := t.visit_expr(gen.iter)
+	t.nested_comprehension_depth += int(active)
+	defer { t.nested_comprehension_depth -= int(active) }
 	mut captures := []string{}
 	for predicate in gen.ifs {
 		t.map_comprehension_captures(predicate, [target], mut captures)
 	}
 	t.map_comprehension_captures(elt, [target], mut captures)
+	if field := key {
+		t.map_comprehension_captures(field, [target], mut captures)
+		mut changed := []string{}
+		t.effect_calls([field, elt], mut changed)
+		t.effect_calls(gen.ifs, mut changed)
+		if changed.len > 0 {
+			return none
+		}
+	}
 	capture := if captures.len > 0 { ' [${captures.join(', ')}]' } else { '' }
 	saved_types := t.var_types.clone()
 	saved_renames := t.renamed_idents.clone()
+	saved_scope := t.scope_idents.clone()
 	defer {
 		t.var_types = saved_types
 		t.renamed_idents = saved_renames
+		t.scope_idents = saved_scope
 	}
 	item := t.new_tmp('comp_item')
 	values := t.new_tmp('comp_values')
 	output := t.new_tmp('comp_output')
 	t.renamed_idents[target] = item
 	t.var_types[target] = typ[2..]
-	elem := if elt is JoinedStr { 'string' } else { t.infer_expr_type(elt) }
+	t.scope_idents[item] = target
+	elem := if active {
+		t.closure_value_type(elt, false)
+	} else if elt is JoinedStr {
+		'string'
+	} else {
+		t.infer_expr_type(elt)
+	}
 	if elem == '' {
 		return none
 	}
 	fallible := comprehension_propagates(elt) || gen.ifs.any(comprehension_propagates(it))
 	result := if fallible { '!' } else { '' }
-	mut lines := ['(fn${capture} (${values} ${typ}) ${result}[]${elem} {',
-		'\tmut ${output} := []${elem}{}', '\tfor ${item} in ${values} {']
+	mut collection := '[]${elem}'
+	if field := key {
+		key_type := t.closure_value_type(field, false)
+		if key_type !in ['string', 'int'] {
+			return none
+		}
+		collection = 'map[${key_type}]${elem}'
+	}
+	mut lines := ['(fn${capture} (${values} ${typ}) ${result}${collection} {',
+		'\tmut ${output} := ${collection}{}', '\tfor ${item} in ${values} {']
 	for predicate in gen.ifs {
 		lines << '\t\tif !(${t.visit_expr(predicate)}) { continue }'
 	}
-	lines << ['\t\t${output} << ${t.visit_expr(elt)}', '\t}', '\treturn ${output}',
-		'})(${source_expr})${result}']
+	if field := key {
+		slot := t.new_tmp('comp_key')
+		lines << '\t\t${slot} := ${t.visit_expr(field)}'
+		lines << '\t\t${output}[${slot}] = ${t.visit_expr(elt)}'
+	} else {
+		lines << '\t\t${output} << ${t.visit_expr(elt)}'
+	}
+	lines << ['\t}', '\treturn ${output}', '})(${source_expr})${result}']
 	return lines.join('\n')
 }
 
 // map_comprehension_captures finds enclosing locals read by a filter or element.
 fn (t &VTranspiler) map_comprehension_captures(expr Expr, targets []string, mut captures []string) {
 	if expr is Name && expr.id !in targets
-		&& (t.is_bound_in_scope(expr.id) || (expr.id == 'self' && t.current_class_name != '')) {
-		name := t.binding_spelling(expr.id)
+		&& (t.is_bound_in_scope(expr.id) || (t.nested_comprehension_depth > 0 && t.loop_idents[t.binding_spelling(expr.id)])
+			|| (expr.id == 'self' && t.current_class_name != '')) {
+		name := if t.nested_comprehension_depth == 0 || expr.id in t.renamed_idents || expr.id in t.local_idents {
+			t.binding_spelling(expr.id)
+		} else {
+			t.module_idents[expr.id] or { t.binding_spelling(expr.id) }
+		}
 		module_constant := t.emit_pub && !t.emitting_function && expr.id in t.module_idents
 		if !module_constant && name !in captures {
 			captures << name
+		}
+	}
+	if t.nested_comprehension_depth > 0 {
+		if generators, parts := comp_parts(expr) {
+			mut hidden := targets.clone()
+			for gen in generators {
+				t.map_comprehension_captures(*gen.iter, hidden, mut captures)
+				hidden << for_target_name_nodes(*gen.target).map(it.id)
+				for predicate in gen.ifs {
+					t.map_comprehension_captures(predicate, hidden, mut captures)
+				}
+			}
+			for part in parts {
+				t.map_comprehension_captures(part, hidden, mut captures)
+			}
+			return
 		}
 	}
 	for child in condition_walrus_children(expr) {
@@ -17613,6 +17731,10 @@ fn (mut t VTranspiler) infer_expr_type(expr Expr) string {
 		ListComp {
 			if expr.elt is IfExp && t.is_numeric_choice(expr.elt) {
 				return '[]Py2vNumber'
+			}
+			if expr.generators.len > 0 && expr.generators[0].nested_scope != '' {
+				typ := t.closure_value_type(Expr(expr), false)
+				return if typ.ends_with(']bool') { typ } else { '' }
 			}
 			return ''
 		}
