@@ -771,6 +771,16 @@ fn (mut t VTranspiler) optional_display_emitted_type(expr Expr) string {
 				body := t.optional_display_emitted_type(expr.body).trim_left('?')
 				return '?' + if body != '' { body } else { t.infer_expr_type(expr.body) }
 			}
+			// `if x == none { y } else { x }` (`x or y`): V types it by its first branch, which the
+			// test does not narrow
+			if expr.test is Compare && expr.test.ops.len == 1 && expr.test.ops[0] is Is
+				&& expr.test.comparators[0] is Constant
+				&& (expr.test.comparators[0] as Constant).value is NoneValue {
+				body := t.optional_display_emitted_type(expr.body)
+				if body.starts_with('?') {
+					return body
+				}
+			}
 		}
 		else {}
 	}

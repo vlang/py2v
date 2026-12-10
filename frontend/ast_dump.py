@@ -10538,6 +10538,7 @@ def _declare_optional_references(tree: ast.Module, table: symbols.SymbolTable, g
     local: Dict[Optional[int], Kind] = {}  # by binding: other names, as all their bindings show
     fields: Dict[Tuple[str, str], Kind] = {}  # by class and attribute
     results: Dict[Any, Kind] = {}  # by function binding, by class and method, and by definition
+    references: Set[str] = set()  # set below
     takes: Dict[Any, List[Kind]] = {}  # by function binding, or by class and method: its parameters
     values: Dict[Optional[int], List[ast.Assign]] = {}  # by binding: its plain assignments
     notes: List[ast.AnnAssign] = []
@@ -10585,6 +10586,13 @@ def _declare_optional_references(tree: ast.Module, table: symbols.SymbolTable, g
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
             owner = kind(node.func.value)
             return results.get((owner[0], node.func.attr)) if owner else None
+        if isinstance(node, ast.IfExp) and getattr(node, "_choice", ""):
+            return node._choice, True
+        if (isinstance(node, ast.BoolOp) and len(node.values) == 2 and (first := kind(node.values[0]))
+                and first[0] in references and plain(node.values[0]) and path(node.values[0])
+                and (other := kind(node.values[1]))
+                and other[0] == first[0] and (other[1] or isinstance(node.op, ast.And))):
+            return first[0], True  # `x or y` or `x and x.next`, which State writes as a choice
         return None
     def holds(stmts: List[ast.Assign], name: str) -> bool:
         return all((k := kind(stmt.value)) and k[0] in ("", name) for stmt in stmts)
@@ -10801,10 +10809,17 @@ def _declare_optional_references(tree: ast.Module, table: symbols.SymbolTable, g
                 node.test = stated(node.test)
             elif isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
                 node.operand = stated(node.operand)
-            elif (isinstance(node, ast.BoolOp) and isinstance(node.op, ast.Or) and len(node.values) == 2
+            elif (isinstance(node, ast.BoolOp) and len(node.values) == 2
                   and plain(node.values[0]) and isinstance(node.values[0], (ast.Name, ast.Attribute))):
-                node = ast.copy_location(ast.IfExp(test=stated(copy.deepcopy(node.values[0])),
-                                                   body=node.values[0], orelse=node.values[1]), node)
+                (first, other), k, was = node.values, kind(node), node
+                absent = ast.Compare(left=copy.deepcopy(first), ops=[ast.Is()], comparators=[ast.Constant(value=None)])
+                if k:  # V types an `if` by its first branch, so an Optional one comes first
+                    body, orelse = (other, first) if isinstance(node.op, ast.Or) else (first, other)
+                    node = ast.IfExp(test=absent, body=body, orelse=orelse)  # `node and node.next`: None or the other
+                    node._choice = k[0]
+                elif isinstance(node.op, ast.Or):
+                    node = ast.IfExp(test=stated(copy.deepcopy(first)), body=first, orelse=other)
+                node = ast.fix_missing_locations(ast.copy_location(node, was))
             return super().generic_visit(node)
     try:
         State().visit(tree)
@@ -10820,7 +10835,8 @@ def _declare_optional_references(tree: ast.Module, table: symbols.SymbolTable, g
             node._local_sequence_rebind = True  # passed as Python passes it, by value
         elif (isinstance(node, ast.Compare) and len(node.ops) == 1 and (a := kind(node.left)) and a[0] in references
               and (b := kind(node.comparators[0])) and (a[0] == b[0] or not b[0] and isinstance(node.left, ast.Attribute)
-                                                         and not caught and risky(node.left))
+                                                         and not caught and risky(node.left)
+                                                         or not b[0] and getattr(node.left, "_choice", ""))
               and isinstance(node.ops[0], (ast.Is, ast.IsNot) if b[0] else (ast.Is, ast.IsNot, ast.Eq, ast.NotEq))):
             node._same_object = True  # the same object; a field's None test, by a call V cannot narrow
     return changed
