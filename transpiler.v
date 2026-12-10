@@ -3533,6 +3533,21 @@ fn (mut t VTranspiler) nonzero_divisor(divisor Expr) bool {
 	return divisor is Name && divisor.id in t.nonzero_names
 }
 
+// nonzero_sum reports whether `divisor` adds two signed integers that are not negative, one of
+// them positive, such as `i + 1` for a `range` index or `len(xs) + 1`. The sum is less than
+// twice the largest value of its type, so it is not zero even where it wraps.
+fn (mut t VTranspiler) nonzero_sum(divisor Expr) bool {
+	if divisor is BinOp && divisor.op is Add {
+		signed := ['int', 'i8', 'i16', 'i32', 'i64']
+		left, right := *divisor.left, *divisor.right
+		if t.infer_expr_type(left) in signed && t.infer_expr_type(right) in signed {
+			a, b := t.native_integer_bounds(left), t.native_integer_bounds(right)
+			return a.low >= 0 && b.low >= 0 && (a.low > 0 || b.low > 0)
+		}
+	}
+	return false
+}
+
 // is_literal_zero_range_step catches a provably zero native range stride.
 // A Python ValueError cannot be represented by the native range lowering.
 fn is_literal_zero_range_step(expr Expr) bool {
@@ -6637,7 +6652,7 @@ pub fn (mut t VTranspiler) visit_aug_assign(node AugAssign) string {
 	// A float `/=` whose divisor may be zero becomes `target = helper(target, val)`.
 	float_div := op_type == 'Div' && t.aug_target_type(*node.target) in ['f64', 'float']
 		&& (right_type in ['f64', 'float', 'Py2vNumber', ''] || is_v_int_type(right_type))
-		&& !t.nonzero_divisor(node.value)
+		&& !t.nonzero_divisor(node.value) && !t.nonzero_sum(node.value)
 	mut prelude := []string{}
 	target_node := if (native || float_div || op_type in ['Pow', 'FloorDiv'])
 		&& can_hoist_indices(*node.target) && (has_computed_index(*node.target) || rhs_can_run_code) {
@@ -10904,7 +10919,7 @@ pub fn (mut t VTranspiler) visit_binop(node BinOp) string {
 			if is_zero_numeric_literal(*node.right) {
 				return t.zero_division_refusal()
 			}
-			if !t.nonzero_divisor(*node.right)
+			if !t.nonzero_divisor(*node.right) && !t.nonzero_sum(*node.right)
 				&& !(native && (t.is_any_operand(*node.left) || t.is_any_operand(*node.right))) {
 				return '${t.runtime_helper('true_div')}(${lhs}, ${rhs})'
 			}
