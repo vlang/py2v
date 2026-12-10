@@ -1445,6 +1445,9 @@ fn (mut t VTranspiler) runtime_helper_declaration(kind string) string {
 	if kind.starts_with('integer_') || kind.starts_with('numeric_') {
 		return t.integer_helper_declaration(kind, name)
 	}
+	if kind == 'combinations' {
+		return itertools_helper_declaration(kind, name)
+	}
 	return match kind {
 		'math_ceil', 'math_trunc' {
 			member := kind.all_after('math_')

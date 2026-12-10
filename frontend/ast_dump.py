@@ -11678,7 +11678,10 @@ def _loop_comprehensions(tree: ast.Module, facts: Optional[infer.TypeFacts]) -> 
             if kinds[0] not in (None, item) or item == "float" and kinds[1] != "float":
                 return False
         unpacks = any(isinstance(g.target, (ast.Tuple, ast.List)) for g in node.generators)
-        if not unpacks and len(node.generators) == 1 and not allow_walrus:
+        # a translated itertools call is a V iterator, which only a loop can read
+        iterators = any(getattr(g.iter, "_api", "").startswith(itertools_calls.API)
+                        for g in node.generators)
+        if not unpacks and not iterators and len(node.generators) == 1 and not allow_walrus:
             return False
         for g in node.generators:
             names = [g.target] if isinstance(g.target, ast.Name) else list(getattr(g.target, "elts", []))
@@ -12814,6 +12817,8 @@ def process_file(file_path: str, project: Optional[ProjectFacts] = None) -> str:
     if table is not None:
         _mark_float_index_reads(tree, table)
     _loop_comprehensions(tree, facts)
+    if iterators and itertools_calls.settle(tree):
+        facts = _infer_types(tree, table, project)
     any_lists = _declare_inferred_containers(tree, table, facts)
     any_lists |= _declare_block_locals(tree, table, facts)
     _lower_optional_text_calls(tree, table, facts)

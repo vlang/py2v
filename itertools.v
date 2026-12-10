@@ -2,19 +2,60 @@ module main
 
 // Python's itertools functions as plain V loops. The frontend marks a call with
 // `__py2v__.itertools_<function>:<item kind>` only where it is the itertools function
-// and its loop is written in the form translated here.
+// and its loop is written in the form translated here. A function yielding tuples is
+// a V iterator over arrays, read only where a tuple cannot be told from an array. It
+// copies its input, as Python does, and yields its arrays in CPython's order one at a
+// time, so a loop that stops early does no more work than CPython does.
 
 const itertools_api = '__py2v__.itertools_'
 
-// visit_itertools_call writes the iterable of a marked call.
-fn (mut t VTranspiler) visit_itertools_call(_ Call) string {
-	// visit_for writes the counting loop; the frontend marks no other `count`.
-	return 'py2v_unsupported_itertools_count()'
+// visit_itertools_call writes the iterator for a marked call.
+fn (mut t VTranspiler) visit_itertools_call(node Call) string {
+	kind := node.api.all_after(itertools_api).all_before(':')
+	if kind == 'count' {
+		// visit_for writes the counting loop; the frontend marks no other `count`.
+		return 'py2v_unsupported_itertools_count()'
+	}
+	helper := t.runtime_helper(kind)
+	mut args := [t.itertools_pool(node.args[0])]
+	if node.args.len > 1 {
+		args << t.visit_expr(node.args[1])
+	}
+	return '${helper}(${args.join(', ')})'
 }
 
-// itertools_item_type is the V type of the values a marked call yields.
+// itertools_pool is the V array of the items of one iterable argument.
+fn (mut t VTranspiler) itertools_pool(arg Expr) string {
+	code := t.visit_expr(arg)
+	typ := t.infer_expr_type(arg)
+	if typ == 'string' {
+		return '${as_receiver(code)}.runes().map(it.str())'
+	}
+	if typ.starts_with('&pyrt.ListRef[') {
+		return '${as_receiver(code)}.items'
+	}
+	return code
+}
+
+// itertools_item_type is the V type of the values a marked call yields: the array type
+// V has for the first iterable, or else the one the frontend found for its items.
 fn (mut t VTranspiler) itertools_item_type(node Call) string {
-	return node.api.all_after(':')
+	item := node.api.all_after(':')
+	if node.api.starts_with('${itertools_api}count') {
+		return item
+	}
+	typ := if node.args.len > 0 { t.infer_expr_type(node.args[0]) } else { '' }
+	if typ == 'string' || typ.starts_with('[]') {
+		return '[]' + typ.trim_string_left('[]')
+	}
+	if typ.starts_with('&pyrt.ListRef[') {
+		return '[]' + typ.all_after('&pyrt.ListRef[').all_before_last(']')
+	}
+	return '[]' + match item {
+		'float' { 'f64' }
+		'str' { 'string' }
+		else { item }
+	}
 }
 
 // itertools_count_header opens `for n in count(start, step)` as V's counting loop. The
@@ -52,3 +93,56 @@ fn (mut t VTranspiler) itertools_count_header(node For, target string, before ma
 		buf << '\t${target} := ${counter}'
 	}
 }
+
+// itertools_helper_declaration declares the iterator `kind` as the function `name` and
+// a struct named after it.
+fn itertools_helper_declaration(kind string, name string) string {
+	typ := name.split('_').map(it.capitalize()).join('')
+	code := match kind {
+		'combinations' { itertools_combinations }
+		else { panic('py2v has no itertools helper ${kind}') }
+	}
+	return code.replace('{name}', name).replace('{type}', typ)
+}
+
+const itertools_combinations = r"struct {type}[T] {
+	pool []T
+mut:
+	indices []int
+	started bool
+	done    bool
+}
+
+fn {name}[T](items []T, r int) {type}[T] {
+	if r < 0 {
+		panic('ValueError: r must be non-negative')
+	}
+	return {type}[T]{
+		pool:    items.clone()
+		indices: []int{len: r, init: index}
+		done:    r > items.len
+	}
+}
+
+fn (mut c {type}[T]) next() ?[]T {
+	if c.done {
+		return none
+	}
+	if c.started {
+		n, r := c.pool.len, c.indices.len
+		mut i := r - 1
+		for i >= 0 && c.indices[i] == i + n - r {
+			i--
+		}
+		if i < 0 {
+			c.done = true
+			return none
+		}
+		c.indices[i]++
+		for j in i + 1 .. r {
+			c.indices[j] = c.indices[j - 1] + 1
+		}
+	}
+	c.started = true
+	return c.indices.map(c.pool[it])
+}"
