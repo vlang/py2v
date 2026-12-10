@@ -78,6 +78,11 @@ loop_capture_escaped_refusal	does-not-compile	unknown function: py2v_unsupported
 match_basic	does-not-compile	cannot match `pyrt.Value` with `?void`
 mcp_types_runtime	needs-dependency	Imports mcp.types, which the suite does not install.
 none_handling	does-not-compile	cannot use `?void` as type `int` in return argument
+optional_sequence_frozenset	does-not-compile	unknown function: py2v_unsupported_optional_sequence_text
+optional_sequence_set	does-not-compile	unknown function: py2v_unsupported_optional_sequence_text
+optional_sequence_tuple	does-not-compile	unknown function: py2v_unsupported_optional_sequence_text
+optional_sequence_tuple_listed	does-not-compile	unknown function: py2v_unsupported_optional_sequence_text
+optional_sequence_tuple_nullable	does-not-compile	unknown function: py2v_unsupported_optional_sequence_text
 pathlib_path	needs-input	Requires a data.txt fixture in the working directory and deletes it.
 pathlib_runtime	differs	line 10: CPython [True], V [False]	windows
 prompt	needs-input	Reads stdin until the user enters <quit>.

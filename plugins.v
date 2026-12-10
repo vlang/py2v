@@ -552,7 +552,32 @@ fn (mut t VTranspiler) native_scalar_text(expr Expr, code string) ?string {
 		t.add_using('pyrt')
 		return 'pyrt.str(pyrt.box(${code}))'
 	}
+	if typ.contains('?') {
+		return t.sequence_text(expr, typ, code, false)
+	}
 	return none
+}
+
+// sequence_text shows a value V holds as an array, of V type `typ`, as Python shows the one the
+// file declares there: bytes or a tuple of ints through their helpers, a list or a dict as before.
+// A set or any other tuple, which V shows as a list or as its V values, is refused where it may be
+// None, holds a None or is an item of a display (`quoted`); a name or a field V may read as its
+// value under its None test shows as before.
+fn (mut t VTranspiler) sequence_text(expr Expr, typ string, code string, quoted bool) ?string {
+	shape := expr.loc.text_shape
+	if shape in ['bytes', 'int_tuple'] {
+		if shape == 'bytes' { t.add_using('strings') }
+		t.runtime_helper(shape + '_text')
+		return '${t.runtime_helper('optional_${shape}_text')}(${code})'
+	}
+	array := typ.contains('[]') || typ.split('[').any(it != '' && it[0].is_digit())
+	if shape == 'plain' || !(array || (shape == 'other' && (quoted || typ.contains('?')))) {
+		return none
+	}
+	if !quoted && typ.starts_with('?') && (expr is Name || expr is Attribute) {
+		return '${t.runtime_helper('optional_unshown_text')}(${code})'
+	}
+	return t.unsupported_site('optional_sequence_text', 'V shows a set, a tuple or bytes that may be None as a list', '')
 }
 
 // is_any_field tells whether expr reads a struct field that this file declares `Any`.

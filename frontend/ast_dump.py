@@ -61,6 +61,28 @@ class AnalysisContext:
     # Types of the file (infer.run), or None when they could not be inferred.
     facts: Optional[Any] = None
 
+    def text_shape(self, node: ast.AST) -> str:
+        """How Python shows a value V may hold as an array, by the type the file declares: "plain"
+        (lists and dicts), "bytes" or "int_tuple" (either or None), else "other"; "" holds none."""
+        type_id = getattr(node, "_represented", None)
+        if self.facts is None or type_id is None:
+            return ""
+        types, kinds, pending = self.facts.types, [], [type_id]
+        while pending:
+            entry = types[pending.pop()]
+            kinds.append("object" if entry.get("class_binding") is not None else entry["k"])
+            pending += [entry[key] for key in ("elem", "key", "value") if key in entry]
+            pending += entry.get("elems", []) + entry.get("members", []) + entry.get("args", [])
+        tuples, held = kinds.count("tuple") + kinds.count("tuple_of"), set(kinds) - {"union", "none"}
+        if not held & {"list", "dict", "set", "tuple", "tuple_of", "bytes", "instance"}:
+            return ""
+        if held <= {"list", "dict", "bool", "int", "float", "str", "object"}:
+            return "plain"
+        # a None other than the value itself, such as an item of the tuple, has no helper's text
+        own = [types[member]["k"] for member in types[type_id].get("members", [])]
+        int_tuple = tuples == 1 and held <= {"tuple", "tuple_of", "int"} and kinds.count("none") == own.count("none")
+        return "bytes" if held == {"bytes"} else "int_tuple" if int_tuple else "other"
+
     def scalar_annotation(self, node: ast.AST) -> str:
         """The native annotation for an expression whose type is known or declared."""
         if self.facts is None:
@@ -2850,6 +2872,8 @@ def _node_to_dict(node: ast.AST, mutable_vars: Set[str],
         result["v_annotation"] = "u64"
     if isinstance(node, (ast.Name, ast.Attribute)) and getattr(node, "_class_path", ""):
         result["class_path"] = node._class_path
+    if isinstance(node, ast.expr) and (shape := ctx.text_shape(node)):
+        result["text_shape"] = shape
     return result
 
 

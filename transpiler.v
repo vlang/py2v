@@ -2000,6 +2000,18 @@ fn (mut t VTranspiler) runtime_helper_declaration(kind string) string {
 	}
 }"
 		}
+		'optional_bytes_text', 'optional_int_tuple_text', 'optional_unshown_text' {
+			// bytes or a tuple of ints, which V holds as an array, as Python shows them, and any other
+			// value V holds as an array as before, where V reads the value itself
+			inner := t.runtime_helper_name(kind.all_after('optional_'))
+			refused := "\$compile_error('py2v_unsupported_optional_sequence_text: V shows a set, a tuple or bytes that may be None as a list')"
+			some, plain := if kind == 'optional_unshown_text' {
+				refused, 'value.str()'
+			} else {
+				refused, '${inner}(value)'
+			}
+			'fn ${name}[T](value T) string {\n\t\$if T is \$option {\n\t\t${some}\n\t} \$else {\n\t\treturn ${plain}\n\t}\n}'
+		}
 		'bytes_text' {
 			'fn ${name}(value []u8) string {\n' + r"
 	quote := if u8(39) in value && u8(34) !in value { u8(34) } else { u8(39) }

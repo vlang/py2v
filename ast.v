@@ -7,6 +7,9 @@ pub:
 	col_offset     int
 	end_lineno     int
 	end_col_offset int
+	// text_shape tells how Python shows a value V holds as an array, by the type the file
+	// declares: `plain` (lists and dicts), `bytes`, `int_tuple` or `other`.
+	text_shape string
 }
 
 // Context types for Name nodes
