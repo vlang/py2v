@@ -477,6 +477,10 @@ fn parse_class_def(m map[string]json2.Any) ClassDef {
 			declarations[decl[0].str()] = decl[1].str()
 		}
 	}
+	mut field_bool_text := map[string]string{}
+	for pair in (m['field_bool_text'] or { json2.Any([]json2.Any{}) }).as_array() {
+		field_bool_text[pair.as_array()[0].str()] = pair.as_array()[1].str()
+	}
 	mut class_defaults := map[string]Expr{}
 	mut unresolved_init_fields := []string{}
 	if raw_fields := m['unresolved_init_fields'] {
@@ -513,6 +517,7 @@ fn parse_class_def(m map[string]json2.Any) ClassDef {
 		decorator_list:         decorators
 		loc:                    parse_location(m)
 		declarations:           declarations
+		field_bool_text:        field_bool_text
 		unresolved_init_fields: unresolved_init_fields
 		class_defaults:         class_defaults
 		docstring_comment:      docstring

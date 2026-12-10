@@ -2243,6 +2243,19 @@ def _extract_class_defaults(node: ast.ClassDef, mutable_vars, redefined,
     return defaults
 
 
+def _declared_bool_text(annotation: str) -> str:
+    """AnalysisContext.bool_text for a value declared as the type `annotation` names."""
+    aliases = {"List": "list", "Dict": "dict", "Tuple": "tuple", "Set": "set"}
+    words = [aliases.get(word, word) for word in re.split(r"[\[\], ]+", annotation) if word]
+    if "bool" not in words:
+        return ""
+    if words[0] in ("list", "dict") and set(words) <= {"list", "dict", "bool", "int", "str"}:
+        return "list_str" if "str" in words else "list"
+    if words[0] == "tuple" and set(words[1:]) <= {"bool", "Ellipsis"}:
+        return "tuple"
+    return "set" if words == ["set", "bool"] else ""
+
+
 def _annotation_to_str(node: Optional[ast.AST]) -> str:
     if node is None:
         return ""
@@ -2501,6 +2514,8 @@ def _node_to_dict(node: ast.AST, mutable_vars: Set[str],
         # Lists of [name, value] pairs, not objects keyed by the field name: V's json2 reads a
         # "_type" key as a sum type tag, so a field named `_type` would make the file undecodable.
         result["declarations"] = [[name, typ] for name, typ in declarations.items()]
+        result["field_bool_text"] = [[name, shape] for name, typ in declarations.items()
+                                     if (shape := _declared_bool_text(typ))]
         result["class_defaults"] = [
             [name, default] for name, default
             in _extract_class_defaults(node, mutable_vars, redefined, ctx).items()]

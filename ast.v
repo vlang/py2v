@@ -569,6 +569,8 @@ pub mut:
 	decorator_list []Expr
 	loc            Location
 	declarations   map[string]string
+	// The bool_text of each field declared a list, dict, tuple or set of bools.
+	field_bool_text map[string]string
 	// Unannotated fields written by a non-forwarding initializer whose value
 	// type could not be established before allocating the instance.
 	unresolved_init_fields []string

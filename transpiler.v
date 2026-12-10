@@ -87,6 +87,8 @@ mut:
 	class_attr_symbols  map[string]map[string]string
 	class_field_escapes map[string]map[string]string
 	class_field_types   map[string]map[string][2]string // Python field to [emitted name, type]
+	// the bool_text of each field declared a container of bools, by class
+	class_field_bools   map[string]map[string]string
 	declared_fields     map[string]string
 	class_equality      map[string]string
 	class_base_names    map[string][]string
@@ -5074,6 +5076,16 @@ pub fn (mut t VTranspiler) visit_class_def(node ClassDef) string {
 	}
 	maps.merge_in_place(mut all_fields, equality_fields)
 	t.class_field_types[node.name] = all_fields.clone()
+	mut bool_texts := map[string]string{}
+	for base in embeddable_bases.reverse() {
+		maps.merge_in_place(mut bool_texts, t.class_field_bools[base])
+	}
+	// a field the class declares again takes only its own tag, not its base's
+	for field in node.declarations.keys() {
+		bool_texts.delete(field)
+	}
+	maps.merge_in_place(mut bool_texts, node.field_bool_text)
+	t.class_field_bools[node.name] = bool_texts.clone()
 	mut equality := ''
 	explicit_eq := method_names['=='] || method_names['__eq__']
 	parent := embeddable_bases.filter(t.class_equality[it] !in ['', 'typing_shape'])[0] or { '' }
