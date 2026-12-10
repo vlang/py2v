@@ -8,8 +8,8 @@ fn main_func() {
 	println(words)
 	joined := ['a', 'b', 'c'].join('-')
 	println(joined)
-	println('hello'.to_upper())
-	println('WORLD'.to_lower())
+	println('HELLO')
+	println('world')
 	replaced := py2v_string_replace1('hello', 'l', 'x', -1)
 	println(replaced)
 }

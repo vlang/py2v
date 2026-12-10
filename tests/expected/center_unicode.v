@@ -23,5 +23,5 @@ fn py2v_string_center1(value string, width int, fill string, side int) string {
 
 fn main() {
 	println((pad('éà', 5, '🙂')).str() + '|' + (pad('é', 4, '🙂')).str() + '|' + (pad('é', 0, '🙂')).str())
-	println(py2v_string_center1('', 3, 'ø', 0))
+	println('øøø')
 }

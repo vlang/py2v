@@ -34,5 +34,5 @@ fn main() {
 	raw := [u8(0x27), 0xff, 0x0a, 0x09, 0x0d, 0x00, 0x5c]
 	println(py2v_bytes_text1(echo(raw)))
 	println(py2v_bytes_text1(echo([u8(0x61), 0x27, 0x62, 0x22, 0x63])))
-	println((py2v_bytes_text1('é'.bytes())).str() + ' ' + ("b''").str())
+	println(("b'\\xc3\\xa9'").str() + ' ' + ("b''").str())
 }

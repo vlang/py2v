@@ -24,9 +24,9 @@ fn py2v_zfill1(text string, width int) string {
 
 fn main() {
 	println(py2v_zfill1(text(), width()))
-	println(py2v_zfill1('+9', 5))
-	println(py2v_zfill1('é', 5))
-	println(py2v_zfill1('', 5))
-	println(py2v_zfill1('-', 2))
-	println(py2v_zfill1('ok', -1))
+	println('+0009')
+	println('0000é')
+	println('00000')
+	println('-0')
+	println('ok')
 }

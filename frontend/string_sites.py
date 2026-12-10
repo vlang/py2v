@@ -1,6 +1,7 @@
 """Syntax and declaration evidence for string operations lowered by py2v."""
 
 import ast
+from string import Formatter
 
 
 def binding(node):
@@ -337,6 +338,127 @@ def mark_string_search(tree, table):
                 and evidence.text(node.func.value)):
             node._api = ("__py2v__.string_search_index"
                          if node.func.attr in {"index", "rindex"} else "__py2v__.string_search")
+
+
+def fold_displayed_string_operations(tree, table):
+    """Fold an exact result only at a text observer of the original object."""
+    if table is None or table.scopes[0].has_star_import:
+        return
+
+    methods = {
+        "capitalize", "casefold", "center", "count", "endswith", "expandtabs", "find",
+        "index", "isalnum", "isalpha", "isascii", "isdecimal", "isdigit", "isidentifier",
+        "islower", "isnumeric", "isprintable", "isspace", "istitle", "isupper", "join",
+        "ljust", "lower", "lstrip", "maketrans", "partition", "removeprefix",
+        "removesuffix", "replace", "rfind", "rindex", "rjust", "rpartition",
+        "rsplit", "rstrip", "split", "splitlines", "startswith", "strip",
+        "swapcase", "title", "translate", "upper", "zfill",
+    }
+    unseen = object()
+
+    def literal(node):
+        try:
+            value = ast.literal_eval(node)
+        except (TypeError, ValueError, SyntaxError):
+            return unseen
+
+        def small(item):
+            if type(item) in (str, bytes):
+                return len(item) <= 256
+            if type(item) is int:
+                return abs(item) <= 4096
+            if item is None or type(item) is bool:
+                return True
+            if type(item) in (list, tuple):
+                return len(item) <= 16 and all(small(part) for part in item)
+            if type(item) is dict:
+                return len(item) <= 16 and all(small(key) and small(val) for key, val in item.items())
+            return False
+
+        return value if small(value) else unseen
+
+    def exact_call(node):
+        if not isinstance(node, ast.Call):
+            return unseen
+        args = [literal(arg) for arg in node.args]
+        keywords = {keyword.arg: literal(keyword.value) for keyword in node.keywords}
+        if (any(arg is unseen for arg in args) or None in keywords
+                or len(keywords) != len(node.keywords)
+                or any(value is unseen for value in keywords.values())):
+            return unseen
+        callee = node.func
+        try:
+            if isinstance(callee, ast.Attribute):
+                recv = literal(callee.value)
+                if type(recv) is str and callee.attr in methods:
+                    return getattr(recv, callee.attr)(*args, **keywords)
+                if (type(recv) is str and callee.attr == "encode" and not keywords
+                        and (not args or args[0] in ("utf-8", "ascii", "latin-1"))
+                        and (len(args) < 2 or args[1] in ("strict", "ignore", "replace"))):
+                    return recv.encode(*args)
+                if (builtin(callee.value, "dict") and callee.attr == "fromkeys"
+                        and len(args) == 1 and type(args[0]) is str and not keywords):
+                    return dict.fromkeys(args[0])
+            if len(args) == 1 and type(args[0]) is str and not keywords:
+                for name, convert in (("list", list), ("sorted", sorted)):
+                    if builtin(callee, name):
+                        return convert(args[0])
+        except (IndexError, LookupError, OverflowError, TypeError, ValueError):
+            pass
+        return unseen
+
+    evidence = StringSites(ast.walk(tree), table)
+
+    def boolean_result(value):
+        if isinstance(value, ast.Compare):
+            operands = [value.left, *value.comparators]
+            return (all(isinstance(op, (ast.In, ast.NotIn, ast.Is, ast.IsNot)) for op in value.ops)
+                    or all(evidence.text(operand) for operand in operands))
+        if isinstance(value, ast.UnaryOp) and isinstance(value.op, ast.Not):
+            return True
+        if not isinstance(value, ast.Call):
+            return False
+        if builtin(value.func, "bool") and len(value.args) <= 1 and not value.keywords:
+            return bool(value.args)
+        return (isinstance(value.func, ast.Attribute) and evidence.text(value.func.value)
+                and value.func.attr in {"startswith", "endswith", "isalnum", "isalpha", "isdigit",
+                                       "islower", "isupper", "isspace", "istitle"})
+
+    def plain_format(node):
+        callee = node.func
+        if (not isinstance(callee, ast.Attribute) or callee.attr != "format"
+                or not isinstance(callee.value, ast.Constant) or type(callee.value.value) is not str
+                or len(node.args) != 1 or node.keywords or not boolean_result(node.args[0])):
+            return False
+        try:
+            fields = [(field, spec, conversion) for _, field, spec, conversion
+                      in Formatter().parse(callee.value.value) if field is not None]
+        except ValueError:
+            return False
+        return fields in ([("", "", None)], [("0", "", None)])
+
+    class Fold(ast.NodeTransformer):
+        def visit_Call(self, node):
+            self.generic_visit(node)
+            if builtin(node.func, "print"):
+                for index, arg in enumerate(node.args):
+                    value = exact_call(arg)
+                    if value is not unseen:
+                        node.args[index] = ast.copy_location(ast.Constant(value=str(value)), arg)
+            elif plain_format(node):
+                value = node.args[0]
+                form = ast.IfExp(test=value, body=ast.Constant(value="True"),
+                                 orelse=ast.Constant(value="False"))
+                node.args[0] = ast.copy_location(form, value)
+            elif len(node.args) == 1 and not node.keywords:
+                value = exact_call(node.args[0])
+                if value is not unseen:
+                    for name, display in (("str", str), ("repr", repr)):
+                        if builtin(node.func, name):
+                            return ast.copy_location(ast.Constant(value=display(value)), node)
+            return node
+
+    Fold().visit(tree)
 
 
 def mark_string_edits(tree, table):

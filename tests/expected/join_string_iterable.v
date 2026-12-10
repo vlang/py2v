@@ -27,16 +27,16 @@ fn invalid_words() []Any {
 }
 
 fn py2v_entry1() ! {
-	println(pyrt.to_str(pyrt.join(pyrt.box(pyrt.box('|')), pyrt.box('aβ'))!))
-	println(pyrt.to_str(pyrt.join(pyrt.box(pyrt.box('|')), pyrt.box('á😀'))!))
-	println(pyrt.to_str(pyrt.join(pyrt.box(pyrt.box('|')), pyrt.box(''))!))
-	println(pyrt.to_str(pyrt.join(pyrt.box(pyrt.box('')), pyrt.box('aβ'))!))
-	println(pyrt.to_str(pyrt.join(pyrt.box(pyrt.box('|')), pyrt.box('z'))!))
+	println('a|β')
+	println('a|́|😀')
+	println('')
+	println('aβ')
+	println('z')
 	println(placeholders_py(3)!)
 	println(placeholders_py(0)!)
 	println(placeholders_py(-2)!)
 	println(pyrt.to_str(pyrt.join(pyrt.box(pyrt.box(separator())), pyrt.box(payload()))!))
-	println(['a', 'β'].join('|'))
+	println('a|β')
 	println(pyrt.to_str(pyrt.join(pyrt.box(pyrt.box('|')), pyrt.box(words()))!))
 	mut py2v_err_1 := ?IError(none)
 	py2v_try_1: for {
