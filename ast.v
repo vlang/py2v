@@ -422,10 +422,11 @@ pub mut:
 
 pub struct Comprehension {
 pub mut:
-	target   &Expr
-	iter     &Expr
-	ifs      []Expr
-	is_async bool
+	target       &Expr
+	iter         &Expr
+	ifs          []Expr
+	is_async     bool
+	nested_scope string
 }
 
 pub struct Await {

@@ -1576,18 +1576,19 @@ fn parse_comprehension(m map[string]json2.Any) Comprehension {
 		}
 	}
 	return Comprehension{
-		target:   parse_expr(map_field(m, 'target')) or {
+		target:       parse_expr(map_field(m, 'target')) or {
 			&Expr(Constant{
 				value: NoneValue{}
 			})
 		}
-		iter:     parse_expr(map_field(m, 'iter')) or {
+		iter:         parse_expr(map_field(m, 'iter')) or {
 			&Expr(Constant{
 				value: NoneValue{}
 			})
 		}
-		ifs:      ifs
-		is_async: m['is_async'] or { json2.Any(false) }.bool()
+		ifs:          ifs
+		is_async:     m['is_async'] or { json2.Any(false) }.bool()
+		nested_scope: m['nested_scope'] or { json2.Any('') }.str()
 	}
 }
 
