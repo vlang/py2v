@@ -6183,7 +6183,7 @@ def _float_names(tree: ast.Module, table: symbols.SymbolTable, bound: Dict[str, 
 
 
 def _lower_class_text(tree: ast.Module, table: Optional[symbols.SymbolTable],
-                      standalone: bool) -> None:
+                      standalone: bool) -> bool:
     """Python's `str()` of an instance is its `repr()` unless the class says otherwise, while V
     prints a struct dump. Decided from the file's own syntax, for a module-level class whose
     name is bound once, in a file with no star import, no name `str` and no text hook assigned
@@ -6205,9 +6205,18 @@ def _lower_class_text(tree: ast.Module, table: Optional[symbols.SymbolTable],
       Python keeps an int given to a `float` field and prints it as an int, while py2v holds
       an f64: a float field is listed in `_text_open_floats`, where the backend refuses the
       text of an integral value, unless every value the file stores in it is a float
-      (`_shows_float`, `_float_names`)."""
+      (`_shows_float`, `_float_names`).
+    - `repr(x)` of a constructor call, or in a file translated alone of a name bound once by
+      `x = C(...)`, calls `__repr__` for a class that is marked `_repr_text` or has its own
+      `__str__` and no base, where that method is one f-string of `int` and `str` attributes
+      (`worded`), and is `str(x)` for a class with `_text_fields`. Such a name is
+      the only way to its instance: each use of it is in the scope that binds it and prints
+      it or reaches an attribute, and no method of the file hands its object on. Not where
+      a class defines `__new__`.
+
+    Returns whether the tree changed."""
     if table is None or any(scope.has_star_import for scope in table.scopes):
-        return
+        return False
     hooks = {"__str__", "__format__", "str"}
     bound: Dict[str, int] = {}
     for binding in table.bindings:
@@ -6215,7 +6224,7 @@ def _lower_class_text(tree: ast.Module, table: Optional[symbols.SymbolTable],
     if "str" in bound or any(
             isinstance(n, ast.Attribute) and not isinstance(n.ctx, ast.Load)
             and n.attr in hooks | {"__repr__", "__class__"} for n in ast.walk(tree)):
-        return
+        return False
     paths = _stable_import_paths(tree, table)
     classes = {stmt.name: stmt for stmt in tree.body if isinstance(stmt, ast.ClassDef)
                and bound.get(stmt.name) == 1 and not table.bindings[stmt._binding].rebound}
@@ -6244,6 +6253,42 @@ def _lower_class_text(tree: ast.Module, table: Optional[symbols.SymbolTable],
                 return False
         return True
 
+    def worded(cls: ast.ClassDef, method: ast.FunctionDef) -> bool:
+        """`__repr__` returns one f-string of attributes declared `int` or `str` (a dataclass
+        field, `self.x: int = ...`, or a parameter of `__init__` stored as it is, and stored
+        nowhere else in the class) with no conversion and no format: the text py2v writes
+        for these is Python's, which it is not for `!r`, a float given an int or `Any`."""
+        def typed(annotation: Optional[ast.AST], value: Optional[ast.AST] = None) -> bool:
+            return (isinstance(annotation, ast.Name) and annotation.id in ("int", "str")
+                    and not (isinstance(value, ast.Constant) and value.value is None))
+
+        known = {s.target.id for s in cls.body if cls.decorator_list and isinstance(s, ast.AnnAssign)
+                 and isinstance(s.target, ast.Name) and typed(s.annotation, s.value)}
+        stores: Dict[str, int] = {}
+        for fn in [s for s in cls.body if isinstance(s, ast.FunctionDef)]:
+            params = {a.arg for a in fn.args.posonlyargs + fn.args.args + fn.args.kwonlyargs
+                      if typed(a.annotation)} if fn.name == "__init__" and not any(
+                isinstance(d, ast.Constant) and d.value is None
+                for d in fn.args.defaults + fn.args.kw_defaults) else set()
+            for s in ast.walk(fn):
+                target = (s.target if isinstance(s, ast.AnnAssign) else s.targets[0]
+                          if isinstance(s, ast.Assign) and len(s.targets) == 1 else None)
+                if (isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name)
+                        and target.value.id == "self"):
+                    stores[target.attr] = stores.get(target.attr, 0) + 1
+                    if (typed(s.annotation, s.value) if isinstance(s, ast.AnnAssign)
+                            else isinstance(s.value, ast.Name) and s.value.id in params):
+                        known.add(target.attr)
+        body = [s for s in method.body
+                if not (isinstance(s, ast.Expr) and isinstance(s.value, ast.Constant))]
+        text = body[0].value if len(body) == 1 and isinstance(body[0], ast.Return) else None
+        return isinstance(text, ast.JoinedStr) and all(
+            isinstance(v, ast.Constant) or v.conversion == -1 and v.format_spec is None
+            and isinstance(v.value, ast.Attribute) and isinstance(v.value.value, ast.Name)
+            and v.value.value.id == "self" and v.value.attr in known
+            and stores.get(v.value.attr, 0) <= 1 for v in text.values)
+
+    reprs: Set[str] = set()
     mutating = _mutating_method_names(tree) if classes else set()
     for name, cls in classes.items():
         methods = [s for s in cls.body if getattr(s, "name", "") == "__repr__"]
@@ -6255,6 +6300,8 @@ def _lower_class_text(tree: ast.Module, table: Optional[symbols.SymbolTable],
                 and [a.arg for a in args.posonlyargs + args.args] == ["self"]
                 and not (args.vararg or args.kwarg or args.kwonlyargs)):
             cls._repr_text = unhooked(cls)
+            if (cls._repr_text or "__str__" in own[name] and not cls.bases) and worded(cls, method):
+                reprs.add(name)
 
     # a child takes its base's mark, down any number of classes; a dataclass child writes
     # its own `__repr__`
@@ -6336,6 +6383,59 @@ def _lower_class_text(tree: ast.Module, table: Optional[symbols.SymbolTable],
                         and isinstance(user.op, (ast.Add, ast.Sub, ast.Mult, ast.Div))):
                     stored.add(n.attr)
         cls._text_open_floats = [f for f in wanted if f in stored | called]
+
+    def made(node: Optional[ast.AST]) -> str:
+        """The class a constructor call names."""
+        func = getattr(node, "func", None) if isinstance(node, ast.Call) else None
+        return func.id if (isinstance(func, ast.Name) and func.id in classes
+                           and "__new__" not in bound) else ""
+
+    def keeps(fn: ast.AST) -> bool:
+        """This method reaches its object's attributes and hands the object itself to nothing."""
+        first = (fn.args.posonlyargs + fn.args.args)[:1]
+        return bool(first or not fn.args.vararg) and all(
+            isinstance(parents.get(n), ast.Attribute) for n in ast.walk(fn)
+            if isinstance(n, ast.Name) and first and n.id == first[0].arg)
+
+    # A name bound once to a new instance is the only way to that instance: no method hands
+    # its object on, and each use of the name is in the scope that binds it, where it prints
+    # the instance or reaches an attribute.
+    alone = standalone and all(keeps(fn) for c in ast.walk(tree) if isinstance(c, ast.ClassDef)
+                               for fn in c.body if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)))
+    declared: Dict[int, str] = {}
+    for n in ast.walk(tree):
+        typ = made(getattr(n, "value", None)) if alone and isinstance(n, (ast.Assign, ast.AnnAssign)) else ""
+        target = (n.target if isinstance(n, ast.AnnAssign) else n.targets[0]
+                  if len(n.targets) == 1 else None) if typ else None
+        key = getattr(target, "_binding", None)
+        if (isinstance(target, ast.Name) and key is not None and not table.bindings[key].rebound
+                and not isinstance(table.scopes[table.bindings[key].scope]._node, ast.ClassDef)):
+            declared[key] = typ
+    for n in ast.walk(tree):
+        user = parents.get(n)
+        key = getattr(n, "_binding", None)
+        if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load) and not (
+                key in declared and getattr(n, "_scope", None) == table.bindings[key].scope and (
+                    isinstance(user, (ast.Attribute, ast.FormattedValue))
+                    or isinstance(user, ast.Call) and n in user.args and isinstance(user.func, ast.Name)
+                    and user.func.id in ("repr", "str", "print") and user.func.id not in bound)):
+            for other in [k for k in declared if k == key or key is None and table.bindings[k].name == n.id]:
+                del declared[other]
+    changed = False
+    for n in ast.walk(tree):
+        if not (isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "repr"
+                and "repr" not in bound and len(n.args) == 1 and not n.keywords):
+            continue
+        value = n.args[0]
+        typ = made(value) or (declared.get(getattr(value, "_binding", None), "")
+                              if isinstance(value, ast.Name) else "")
+        if typ in reprs:
+            n.func = ast.copy_location(ast.Attribute(value=value, attr="__repr__", ctx=ast.Load()), n)
+            n.args = []
+            changed = True
+        elif typ and hasattr(classes[typ], "_text_fields"):
+            n.func.id = "str"
+    return changed
 
 
 def _drop_doctest_runs(tree: ast.Module) -> None:
@@ -11874,7 +11974,8 @@ def process_file(file_path: str, project: Optional[ProjectFacts] = None) -> str:
 
     # Lexical bindings on the final scope structure, then the types the code shows
     table = _resolve_bindings(tree)
-    _lower_class_text(tree, table, standalone=project is None)
+    if _lower_class_text(tree, table, standalone=project is None):
+        table = _resolve_bindings(tree)
     if _select_target_definitions(tree, table, project):
         table = _resolve_bindings(tree)
     siblings = _sibling_summaries(project)

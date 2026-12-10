@@ -18,6 +18,7 @@ builtin_frozenset.v	34
 builtin_frozenset_mutable_member.v	6
 builtin_name_escape.v	4
 class_text_record.v	2
+class_text_repr_call.v	1
 closure_uses_class.v	2
 comment_unsupported.v	7
 comp_multi_for_review_bool_set.v	1
