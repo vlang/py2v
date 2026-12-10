@@ -10,8 +10,37 @@ fn main_func() {
 	println(joined)
 	println('hello'.to_upper())
 	println('WORLD'.to_lower())
-	replaced := 'hello'.replace('l', 'x')
+	replaced := py2v_string_replace1('hello', 'l', 'x', -1)
 	println(replaced)
+}
+
+fn py2v_string_replace1(text string, old string, replacement string, limit i64) string {
+	if old == '' {
+		mut parts := []string{}
+		for i, ch in text.runes() {
+			if limit < 0 || i64(i) < limit {
+				parts << replacement
+			}
+			parts << ch.str()
+		}
+		if limit < 0 || i64(text.len_utf8()) < limit {
+			parts << replacement
+		}
+		return parts.join('')
+	}
+	if limit < 0 {
+		return text.replace(old, replacement)
+	}
+	mut parts := []string{}
+	mut offset := 0
+	for i64(parts.len / 2) < limit {
+		match_at := text.index_after(old, offset) or { break }
+		parts << text[offset..match_at]
+		parts << replacement
+		offset = match_at + old.len
+	}
+	parts << text[offset..]
+	return parts.join('')
 }
 
 fn main() {

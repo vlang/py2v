@@ -5,12 +5,12 @@ import strings
 fn main_func() {
 	println(py2v_zfill1('42', 5))
 	println(py2v_zfill1('hello', 3))
-	println(if 'hi'.len < 6 { 'hi' + strings.repeat(' '[0], 6 - 'hi'.len) } else { 'hi' })
-	println(if 'hi'.len < 6 { strings.repeat(' '[0], 6 - 'hi'.len) + 'hi' } else { 'hi' })
-	println(if 'hi'.len < 6 { 'hi' + strings.repeat('*'[0], 6 - 'hi'.len) } else { 'hi' })
-	println(if 'hi'.len < 6 { strings.repeat('-'[0], 6 - 'hi'.len) + 'hi' } else { 'hi' })
-	println(py2v_string_center1('hi', 6, ' '))
-	println(py2v_string_center1('hi', 7, '-'))
+	println(py2v_string_center1('hi', 6, ' ', -1))
+	println(py2v_string_center1('hi', 6, ' ', 1))
+	println(py2v_string_center1('hi', 6, '*', -1))
+	println(py2v_string_center1('hi', 6, '-', 1))
+	println(py2v_string_center1('hi', 6, ' ', 0))
+	println(py2v_string_center1('hi', 7, '-', 0))
 }
 
 fn py2v_zfill1(text string, width int) string {
@@ -23,7 +23,7 @@ fn py2v_zfill1(text string, width int) string {
 	return zeros + text
 }
 
-fn py2v_string_center1(value string, width int, fill string) string {
+fn py2v_string_center1(value string, width int, fill string, side int) string {
 	if fill.runes().len != 1 {
 		panic('TypeError: The fill character must be exactly one character long')
 	}
@@ -32,7 +32,11 @@ fn py2v_string_center1(value string, width int, fill string) string {
 		return value
 	}
 	padding := width - length
-	left := padding / 2 + (padding & width & 1)
+	left := match side {
+		-1 { 0 }
+		1 { padding }
+		else { padding / 2 + (padding & width & 1) }
+	}
 	return fill.repeat(left) + value + fill.repeat(padding - left)
 }
 

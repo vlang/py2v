@@ -1627,6 +1627,9 @@ fn (mut t VTranspiler) runtime_helper_declaration(kind string) string {
 }")
 			}
 		}
+		'string_replace', 'string_expandtabs' {
+			return string_edit_declaration(kind, name)
+		}
 		'string_search_range', 'string_search', 'string_search_index', 'string_affix',
 		'string_affix_any' {
 			t.string_search_declaration(kind, name)
@@ -1642,7 +1645,7 @@ fn (mut t VTranspiler) runtime_helper_declaration(kind string) string {
 }"
 		}
 		'string_center' {
-			'fn ${name}(value string, width int, fill string) string {\n' + r"
+			'fn ${name}(value string, width int, fill string, side int) string {\n' + r"
 	if fill.runes().len != 1 {
 		panic('TypeError: The fill character must be exactly one character long')
 	}
@@ -1651,7 +1654,11 @@ fn (mut t VTranspiler) runtime_helper_declaration(kind string) string {
 		return value
 	}
 	padding := width - length
-	left := padding / 2 + (padding & width & 1)
+	left := match side {
+		-1 { 0 }
+		1 { padding }
+		else { padding / 2 + (padding & width & 1) }
+	}
 	return fill.repeat(left) + value + fill.repeat(padding - left)
 }"
 		}
@@ -11874,6 +11881,9 @@ fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type
 		}
 
 		// String methods
+		if node.api == '__py2v__.string_edit' {
+			return t.visit_string_edit(node, method, obj, vargs)
+		}
 		if node.api == '__py2v__.string_search' {
 			return t.visit_string_search(node, method, obj, vargs)
 		}
@@ -12434,7 +12444,7 @@ fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type
 			'center' {
 				if vargs.len > 0 {
 					fill := if vargs.len > 1 { vargs[1] } else { "' '" }
-					return '${t.runtime_helper('string_center')}(${obj}, ${vargs[0]}, ${fill})'
+					return '${t.runtime_helper('string_center')}(${obj}, ${vargs[0]}, ${fill}, 0)'
 				}
 				return obj
 			}

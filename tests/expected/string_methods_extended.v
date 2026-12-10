@@ -74,7 +74,7 @@ fn main_func_py() ! {
 	lines := 'one\ntwo\nthree'.split_into_lines()
 	println(lines)
 	tabbed := 'a\tb\tc'
-	println(tabbed.expand_tabs(4))
+	println(py2v_string_expandtabs1(tabbed, 4))
 	b := 'hello'.bytes()
 	println(py2v_bytes_text1(b))
 	idx := (py2v_string_search_index1('hello world', 'world', 0, 9223372036854775807, false) or { return IError(Py2vErrorValueError{ data: Py2vErrorData{ args: Py2vErrorArgs{ values: [Py2vErrorArg(err.msg())] } } }) })
@@ -95,6 +95,24 @@ fn main_func_py() ! {
 	} else {
 		'False'
 	})
+}
+
+fn py2v_string_expandtabs1(text string, width int) string {
+	mut parts := []string{}
+	mut column := 0
+	for ch in text.runes() {
+		if ch == 9 {
+			if width > 0 {
+				padding := width - column % width
+				parts << ' '.repeat(padding)
+				column = 0
+			}
+		} else {
+			parts << ch.str()
+			column = if ch == 10 || ch == 13 { 0 } else { column + 1 }
+		}
+	}
+	return parts.join('')
 }
 
 fn py2v_bytes_text1(value []u8) string {
