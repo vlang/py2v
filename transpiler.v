@@ -2132,6 +2132,9 @@ fn (mut t VTranspiler) runtime_helper_declaration(kind string) string {
 				"\$compile_error('py2v_unsupported_optional_format_spec: Python formats the value an Optional holds')\n" +
 				'\t} \$else {\n\t\treturn value\n\t}\n}'
 		}
+		'optional_percent_int_text' {
+			'fn ${name}[T](value T) string {\n\t\$if T is \$option {\n\t\tif v := value { return v.str() }\n\t\tflush_stdout()\n\t\teprintln("py2v unsupported: %d on None requires TypeError")\n\t\texit(1)\n\t} \$else {\n\t\treturn value.str()\n\t}\n}'
+		}
 		'optional_default_object_text' {
 			'fn ${name}[T](value T) string {\n' +
 				"\t$if T is $option {\n\t\tif value == none { return 'None' }\n\t}\n" +

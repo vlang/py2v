@@ -82,6 +82,7 @@ optional_comprehension_bytes	does-not-compile	unknown function: py2v_unsupported
 optional_comprehension_set	does-not-compile	unknown function: py2v_unsupported_optional_sequence_text
 optional_fields_default_text	differs	line 2: CPython [True], V [py2v unsupported: default Python object representation requires runtime identity]
 optional_format_spec	does-not-compile	py2v_unsupported_optional_format_spec: Python formats the value an Optional holds
+optional_percent_none	differs	line 1: CPython [TypeError: format argument: %d requires a real number, not NoneType], V [py2v unsupported: %d on None requires TypeError]
 optional_sequence_frozenset	does-not-compile	unknown function: py2v_unsupported_optional_sequence_text
 optional_sequence_set	does-not-compile	unknown function: py2v_unsupported_optional_sequence_text
 optional_sequence_tuple	does-not-compile	unknown function: py2v_unsupported_optional_sequence_text

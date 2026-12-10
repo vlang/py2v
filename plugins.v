@@ -810,7 +810,16 @@ fn (mut t VTranspiler) formatted(expr Expr, code string) string {
 // width or a flag, so any other conversion is left as before.
 fn (mut t VTranspiler) percent_text(expr Expr, code string, spec string) string {
 	conv := spec.trim_left('-+ #.0123456789')
-	if conv#[..1] in ['s', 'r'] || (conv == spec && conv#[..1] in ['d', 'i']) {
+	if conv == spec && conv#[..1] in ['d', 'i'] {
+		opt := t.optional_type(expr)
+		if opt in ['?int', '?i64'] {
+			return '${t.runtime_helper('optional_percent_int_text')}(${code})'
+		}
+		if opt != '' {
+			return t.unsupported_site('optional_percent_numeric', 'numeric percent formatting of an Optional requires a supported integer', '')
+		}
+	}
+	if conv#[..1] in ['s', 'r'] {
 		return t.optional_text(expr, code, conv.starts_with('r')) or { code }
 	}
 	return code
