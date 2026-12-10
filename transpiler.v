@@ -1979,6 +1979,11 @@ fn (mut t VTranspiler) runtime_helper_declaration(kind string) string {
 	return text.str()
 }"
 		}
+		'float_field_text' {
+			'fn ${name}(value f64) string {\n\ttext := ${t.runtime_helper_name('float_text')}(value)\n' +
+				"\tif text.ends_with('.0') || text.contains('e+') {\n\t\tpanic('py2v_unsupported_class_text_float_origin: " +
+				"a float field holds an integral value, which Python prints without .0 if it is an int')\n\t}\n\treturn text\n}"
+		}
 		'float_text' {
 			'fn ${name}[T](value T) string {\n' + r"
 	$if T is $float {
@@ -5074,6 +5079,9 @@ pub fn (mut t VTranspiler) visit_class_def(node ClassDef) string {
 			methods << '${visibility} (self ${emitted_name}) str() string {\n\treturn self.py2v_dunder_repr()\n}'
 		}
 	}
+	if text := t.class_text_method(node, emitted_name, equality_fields) {
+		methods << text
+	}
 	mut result := struct_def + equality
 	if methods.len > 0 {
 		result += '\n\n' + methods.join('\n\n')
@@ -5104,6 +5112,47 @@ fn repr_text_method(methods []string) ?string {
 		}
 	}
 	return none
+}
+
+// class_text_method writes `str()` for a class the frontend gave `text_fields`: Python's text
+// of a dataclass or NamedTuple instance, `Name(field=repr, ...)`, which `println`,
+// interpolation and array text then use. It declines, leaving V's struct text, unless the
+// class is held by value and every listed field was emitted as a V int, f64, bool or string.
+// A float field the frontend lists in `text_open_floats` may hold a Python int as an f64, so
+// the text of its integral values is refused at run time (`float_field_text`).
+fn (mut t VTranspiler) class_text_method(node ClassDef, emitted_name string, fields map[string][2]string) ?string {
+	if node.text_fields.len == 0 || node.name in t.ref_classes || node.type_params.len > 0
+		|| node.text_fields.any(fields[it][1] !in ['int', 'f64', 'bool', 'string']) {
+		return none
+	}
+	mut parts := []string{cap: node.text_fields.len}
+	for name in node.text_fields {
+		value := 'self.${fields[name][0]}'
+		parts << name + '=\${' + match fields[name][1] {
+			'f64' {
+				t.add_using('strconv')
+				text := t.runtime_helper('float_text')
+				if name in node.text_open_floats {
+					'${t.runtime_helper('float_field_text')}(${value})'
+				} else {
+					'${text}(${value})'
+				}
+			}
+			'bool' {
+				'${t.runtime_helper('bool_text')}(${value})'
+			}
+			'string' {
+				// a quoted str: the quote Python picks and its escapes
+				t.add_using('pyrt')
+				'pyrt.repr(pyrt.box(${value}))'
+			}
+			else {
+				value
+			}
+		} + '}'
+	}
+	visibility := if t.emit_pub { 'pub fn' } else { 'fn' }
+	return "${visibility} (self ${emitted_name}) str() string {\n\treturn '${node.name}(${parts.join(', ')})'\n}"
 }
 
 // visit_assign emits V code for an Assign statement.

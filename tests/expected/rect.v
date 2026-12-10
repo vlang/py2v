@@ -11,6 +11,10 @@ fn (self Rectangle) is_square() bool {
 	return self.height == self.length
 }
 
+fn (self Rectangle) str() string {
+	return 'Rectangle(height=${self.height}, length=${self.length})'
+}
+
 fn show() {
 	mut r := Rectangle{
 		height: 1

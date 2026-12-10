@@ -9,6 +9,10 @@ pub mut:
 	x int
 }
 
+fn (self Item) str() string {
+	return 'Item(x=${self.x})'
+}
+
 pub struct Typed {
 }
 
