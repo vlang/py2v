@@ -1701,7 +1701,13 @@ fn (mut t VTranspiler) runtime_helper_declaration(kind string) string {
 			t.tuple_container_declaration(kind, name)
 		}
 		'tuple_quoted_text' {
-			tuple_quoted_text_declaration(name)
+			t.tuple_quoted_text_declaration(name)
+		}
+		'tuple_unicode_escape' {
+			tuple_unicode_escape_declaration(name)
+		}
+		'tuple_ascii_text' {
+			t.tuple_ascii_text_declaration(name)
 		}
 		'bool_set_text' {
 			// Python orders a set of bools by their hashes, False before True
@@ -11997,6 +12003,9 @@ pub fn (mut t VTranspiler) visit_call(original Call) string {
 }
 
 fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type string) string {
+	if original.loc.bool_text == 'tuple_empty' {
+		return '[]int{}'
+	}
 	if original.api in ['__py2v__.tuple_brace_format', '__py2v__.tuple_percent'] {
 		return t.tuple_format_call(original)
 	}
@@ -14481,6 +14490,9 @@ pub fn (mut t VTranspiler) visit_list(node List) string {
 
 // visit_tuple (same as List in V)
 pub fn (mut t VTranspiler) visit_tuple(node Tuple) string {
+	if node.loc.bool_text == 'tuple_empty' {
+		return '[]int{}'
+	}
 	// Check for starred elements
 	has_starred := node.elts.any(fn (e Expr) bool {
 		return e is Starred
@@ -15666,11 +15678,12 @@ fn (mut t VTranspiler) fmtval_segment(node FormattedValue) string {
 		WideSink.unapproved
 	}
 	mut expr := t.visit_expr_at(node.value, sink, '')
-	if node.value.loc.bool_text.contains('tuple_') && node.conversion != int(`a`) {
+	if node.value.loc.bool_text.contains('tuple_') {
 		spec := node.format_spec or { &Expr(JoinedStr{}) }
 		if spec is JoinedStr && spec.values.len == 0 {
 			if text := t.bool_container_text(node.value, expr) {
-				return '\${${text}}'
+				shown := if node.conversion == int(`a`) { t.tuple_ascii_text(text) } else { text }
+				return '\${${shown}}'
 			}
 		}
 	}

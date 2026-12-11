@@ -23,6 +23,7 @@ Usage:
 
 import __future__
 import ast
+import collections
 import copy
 import functools
 import importlib.util
@@ -90,6 +91,8 @@ class AnalysisContext:
 
     def bool_text(self, node: ast.AST) -> str:
         """Python text for array-backed tuples and for containers of bools."""
+        if getattr(node, "_empty_tuple_text", False):
+            return "tuple_empty"
         if shape := getattr(node, "_tuple_result_text", ""):
             return shape
         type_id = getattr(node, "_represented", None)
@@ -2311,6 +2314,55 @@ def _mark_tuple_properties(tree: ast.Module, facts: Any) -> None:
         if (owner is not None and types[owner]["k"] == "instance"
                 and (types[owner]["class_binding"], item.attr) in marked):
             item._api = "__py2v__.tuple_property"
+
+
+def _mark_empty_tuple_text(tree: ast.Module, table: Optional[symbols.SymbolTable]) -> None:
+    """Type an empty display only where every use is a Python text conversion."""
+    if table is None or any(scope.has_star_import for scope in table.scopes):
+        return
+    parents = {child: parent for parent in ast.walk(tree) for child in ast.iter_child_nodes(parent)}
+    reads: Dict[int, list] = collections.defaultdict(list)
+
+    def shown(node: ast.expr) -> bool:
+        parent = parents.get(node)
+        if isinstance(parent, ast.FormattedValue):
+            return parent.value is node and (parent.format_spec is None or not parent.format_spec.values)
+        if isinstance(parent, ast.Tuple):
+            enclosing = parents.get(parent)
+            if (isinstance(enclosing, ast.BinOp) and enclosing.right is parent
+                    and isinstance(enclosing.op, ast.Mod) and isinstance(enclosing.left, ast.Constant)
+                    and isinstance(enclosing.left.value, str)):
+                parts = re.split(r"(%[%sr])", enclosing.left.value)
+                return (sum(p in ("%s", "%r") for p in parts[1::2]) == len(parent.elts)
+                        and all("%" not in p for p in parts[::2]))
+        if not isinstance(parent, ast.Call) or node not in parent.args:
+            return False
+        if (isinstance(parent.func, ast.Attribute) and parent.func.attr == "format"
+                and isinstance(parent.func.value, ast.Constant)
+                and parent.func.value.value == "{}"):
+            return parent.args == [node] and not parent.keywords
+        return (isinstance(parent.func, ast.Name) and parent.func.id in ("print", "str", "repr")
+                and getattr(parent.func, "_binding", None) is None)
+
+    for node in parents:
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+            reads[getattr(node, "_binding", None)].append(node)
+    for node, parent in parents.items():
+        literal = isinstance(node, ast.Tuple) and not node.elts and isinstance(node.ctx, ast.Load)
+        constructor = (isinstance(node, ast.Call) and not node.args and not node.keywords
+                       and string_sites.builtin(node.func, "tuple"))
+        if not (literal or constructor):
+            continue
+        if shown(node):
+            node._empty_tuple_text = True
+        elif isinstance(parent, ast.Assign) and len(parent.targets) == 1 and parent.value is node:
+            name = parent.targets[0]
+            binding = getattr(name, "_binding", None)
+            if (isinstance(name, ast.Name) and binding is not None
+                    and len(table.bindings[binding].sites) == 1
+                    and reads[binding] and all(shown(use) for use in reads[binding])):
+                for use in [node, *reads[binding]]:
+                    use._empty_tuple_text = True
 
 
 def _plan_tuple_text_formats(tree: ast.Module, facts: Any) -> None:
@@ -13419,6 +13471,7 @@ def _process_source(source: str, file_path: str, project: Optional[ProjectFacts]
 
     _mark_project_class_references(tree, table, project)
     _mark_tuple_properties(tree, facts)
+    _mark_empty_tuple_text(tree, table)
     _plan_tuple_text_formats(tree, facts)
     _mark_tuple_text_results(tree, table, facts)
     _mark_declared_callees(tree, table)
