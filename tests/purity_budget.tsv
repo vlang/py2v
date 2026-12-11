@@ -321,7 +321,7 @@ super_calls.v	2
 test_star.v	1
 text_index.v	6
 triangle_buggy.v	7
-truth_bool_context.v	5
+truth_bool_context.v	3
 truth_boxed_floats.v	14
 truth_container_values.v	1
 truth_dynamic_lazy.v	7
@@ -332,7 +332,6 @@ truth_mixed_list_default.v	13
 truth_mixed_list_else.v	14
 truth_native_objects.v	17
 truth_of_optional_and_untyped.v	3
-truth_optional_calls.v	5
 truth_optional_dynamic.v	3
 truth_optional_instances.v	4
 truth_optional_returns.v	12

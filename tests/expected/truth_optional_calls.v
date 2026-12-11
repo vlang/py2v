@@ -1,24 +1,22 @@
 module main
 
-import pyrt
-
 fn text(label string, value ?string) ?string {
 	println(label)
 	return value
 }
 
 fn main() {
-	if pyrt.has_text(text('none', none)) {
+	if (text('none', none) or { '' }) != '' {
 		println('bad-none')
 	}
-	if !pyrt.has_text(text('empty', '')) {
+	if !((text('empty', '') or { '' }) != '') {
 		println('empty')
 	}
-	println(if pyrt.has_text(text('set', 'yes')) { 1 } else { 0 })
-	for pyrt.has_text(text('loop', none)) {
+	println(if (text('set', 'yes') or { '' }) != '' { 1 } else { 0 })
+	for (text('loop', none) or { '' }) != '' {
 		println('bad-loop')
 	}
-	println(if !(pyrt.has_text(text('first', '')) || pyrt.has_text(text('second', 'ok'))) {
+	println(if !((text('first', '') or { '' }) != '' || (text('second', 'ok') or { '' }) != '') {
 		'True'
 	} else {
 		'False'

@@ -11897,6 +11897,9 @@ fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type
 	if original.api == '__py2v__.text_length' && original.args.len == 1 {
 		return '${as_receiver(t.visit_expr(original.args[0]))}.len_utf8()'
 	}
+	if original.api == '__py2v__.optional_truth' && original.args.len == 2 {
+		return t.optional_truth(original.args[0], original.args[1])
+	}
 	// Materializing a known generator via list/tuple/set (or the frontend's
 	// `.copy()` rewrite of `list(...)`) drains the channel in an IIFE before
 	// evaluating the bare generator call as an ordinary function call.
