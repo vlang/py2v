@@ -61,10 +61,12 @@ exception_group_else_finally	differs	line 2: CPython [no group], V [cleanup]
 exception_group_nested	differs	line 1: CPython [caught value], V [V panic: ExceptionGroup: mixed]
 exception_union_init	needs-dependency	Requires a package context for the relative .exceptions import.
 fib_with_argparse	needs-dependency	Imports argparse_dataclass, which the suite does not install.
+field_names_class_constant_override	does-not-compile	type `Base` has no field named `rows_2`: a subclass assigns ROWS again, so self.ROWS is not one constant
 field_names_inherited_init_property	does-not-compile	unknown function: py2v_unsupported_init_b_inherited_override_dispatch_1
 field_names_len_negative	differs	line 2: CPython [Traceback (most recent call last):], V [py2v_unsupported_class_len: __len__ returned negative]
 field_names_property	does-not-compile	method name `Area` cannot contain uppercase letters: a property keeps its Python name
 field_names_redeclared_upper_field	does-not-compile	unknown function: py2v_unsupported_inherited_renamed_field
+field_names_slot_shadowed_constant	does-not-compile	unknown function: py2v_unsupported_slot_shadowed_class_constant
 field_names_upper_method_override	does-not-compile	unknown function: py2v_unsupported_uppercase_virtual_override
 float_division_zero_literal	does-not-compile	unknown function: py2v_unsupported_zero_division
 float_division_zero_signed_literal	does-not-compile	unknown function: py2v_unsupported_zero_division
