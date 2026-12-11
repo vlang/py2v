@@ -130,6 +130,13 @@ module_constant_prefix_iterable	does-not-compile	undefined ident: `a`
 module_constant_prefix_lambda	does-not-compile	undefined ident: `a`
 module_constant_prefix_raises	does-not-compile	undefined ident: `a`
 module_constant_surrogate	does-not-compile	undefined ident: `a`
+nested_comprehension_argument_order	does-not-compile	unknown function: py2v_unsupported_nested_comprehension
+nested_comprehension_escape	does-not-compile	unknown function: py2v_unsupported_nested_comprehension
+nested_comprehension_index_guard	does-not-compile	unknown function: py2v_unsupported_nested_comprehension
+nested_comprehension_numeric	does-not-compile	unknown function: py2v_unsupported_nested_comprehension
+nested_comprehension_refusal	does-not-compile	unknown function: py2v_unsupported_nested_comprehension
+nested_comprehension_try	does-not-compile	unknown function: py2v_unsupported_nested_comprehension
+nested_comprehension_walrus	does-not-compile	unknown function: py2v_unsupported_nested_comprehension
 none_handling	does-not-compile	cannot use `?void` as type `int` in return argument
 optional_comprehension_bytes	does-not-compile	unknown function: py2v_unsupported_optional_sequence_text
 optional_comprehension_set	does-not-compile	unknown function: py2v_unsupported_optional_sequence_text

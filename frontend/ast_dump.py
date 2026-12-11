@@ -67,6 +67,8 @@ class AnalysisContext:
     def text_shape(self, node: ast.AST) -> str:
         """How Python shows a value V may hold as an array, by the type the file declares: "plain"
         (lists and dicts), "bytes" or "int_tuple" (either or None), else "other"; "" holds none."""
+        if shape := getattr(node, "_nested_text_shape", ""):
+            return shape
         type_id = getattr(node, "_represented", None)
         if self.facts is None or type_id is None:
             return ""
@@ -11721,13 +11723,16 @@ def _mark_nested_comprehensions(tree: ast.Module, table: Optional[symbols.Symbol
     users = {}
     # A call returning a literal cannot observe an argument's representation.
     ignored = set()
+    fallible = set()
     for stmt in tree.body:
+        bound = table.binding(0, stmt.name) if isinstance(stmt, ast.FunctionDef) else None
+        if bound is not None and getattr(stmt, "_raises", False):
+            fallible.add(bound.id)
         if (isinstance(stmt, ast.FunctionDef) and len(stmt.body) == 1
                 and isinstance(stmt.body[0], ast.Return) and not stmt.decorator_list
                 and len(stmt.args.posonlyargs + stmt.args.args) == 1
                 and not stmt.args.kwonlyargs and stmt.args.vararg is None and stmt.args.kwarg is None):
             result = stmt.body[0].value
-            bound = table.binding(0, stmt.name)
             if (bound is not None and len(bound.sites) == 1
                     and (isinstance(result, ast.Constant) or isinstance(result, (ast.List, ast.Tuple))
                          and all(isinstance(item, ast.Constant) for item in result.elts))):
@@ -11739,8 +11744,9 @@ def _mark_nested_comprehensions(tree: ast.Module, table: Optional[symbols.Symbol
         gen._nested_scope.add(flag)
 
     def visit(node, parent=None):
-        if isinstance(node, kinds):
+        if fallible or isinstance(node, kinds):
             users[node] = parent
+        if isinstance(node, kinds):
             first, *rest = node.generators
             # Python evaluates the first iterable in the enclosing scope.
             visit(first.iter, node)
@@ -11787,7 +11793,26 @@ def _mark_nested_comprehensions(tree: ast.Module, table: Optional[symbols.Symbol
                 and parent.func.id == "len" and getattr(parent.func, "_binding", None) is None
                 and parent.args == [node] and not parent.keywords)
 
+    def needs_handler(node):
+        if not fallible or not any(isinstance(part, ast.Call) and isinstance(part.func, ast.Name)
+                                   and getattr(part.func, "_binding", None) in fallible
+                                   for part in ast.walk(node)):
+            return False
+        while (parent := users.get(node)) is not None:
+            if isinstance(parent, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+                return False
+            if isinstance(parent, (ast.Try, ast.TryStar)) and parent.handlers and node in parent.body:
+                return True
+            node = parent
+        return False
+
+    nested_displays, catches = set(), any(isinstance(n, (ast.Try, ast.TryStar)) and n.handlers for n in ast.walk(tree))
     for node, parent in affected.items():
+        if isinstance(node, ast.ListComp) and isinstance(parent, (ast.Assign, ast.AnnAssign)):
+            targets = parent.targets if isinstance(parent, ast.Assign) else [parent.target]
+            nested_displays.update(t._binding for t in targets if isinstance(t, ast.Name)
+                                   and getattr(t, "_binding", None) is not None
+                                   and len(table.bindings[t._binding].sites) == 1)
         callee = (parent.func if isinstance(parent, ast.Call) and isinstance(parent.func, ast.Name)
                   and parent.args == [node] and not parent.keywords else None)
         binding = getattr(callee, "_binding", None)
@@ -11797,7 +11822,8 @@ def _mark_nested_comprehensions(tree: ast.Module, table: Optional[symbols.Symbol
                 and parent.args == [node] and not parent.keywords)
         membership = (isinstance(parent, ast.Compare) and parent.comparators == [node]
                       and isinstance(parent.ops[0], (ast.In, ast.NotIn)))
-        if (any(isinstance(n, (ast.NamedExpr, ast.Lambda, ast.Await, ast.Starred)) for n in ast.walk(node))
+        if (needs_handler(node) or (catches and any(isinstance(n, ast.Subscript) and not isinstance(n.slice, ast.Slice) for n in ast.walk(node)))
+                or any(isinstance(n, (ast.NamedExpr, ast.Lambda, ast.Await, ast.Starred)) for n in ast.walk(node))
                 or isinstance(node, ast.ListComp) and isinstance(node.elt, ast.Tuple)
                 and not size_only(node)
                 or isinstance(node, ast.SetComp) and (item_kind(node.elt) not in ("str", "int", "bool")
@@ -11809,6 +11835,27 @@ def _mark_nested_comprehensions(tree: ast.Module, table: Optional[symbols.Symbol
             mark(node.generators[0], "refuse")
         elif isinstance(node, ast.GeneratorExp) and binding in ignored:
             mark(node.generators[0], "unused")
+    if nested_displays:
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Name) and getattr(node, "_binding", None) in nested_displays:
+                node._nested_text_shape = "nested_display"
+
+    for fn in (n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)):
+        for store, ret in zip(fn.body, fn.body[1:]):
+            if not (isinstance(ret, ast.Return) and ret.value in affected
+                    and isinstance(store, ast.Assign) and len(store.targets) == 1):
+                continue
+            target, cast = store.targets[0], store.value
+            binding = getattr(target, "_binding", None)
+            if not (isinstance(target, ast.Name) and binding is not None
+                    and table.bindings[binding].scope == getattr(fn, "_scope_id", None) and not table.bindings[binding].declared_nonlocal
+                    and isinstance(cast, ast.Call) and isinstance(cast.func, ast.Name)
+                    and cast.func.id == "float" and getattr(cast.func, "_binding", None) is None
+                    and len(cast.args) == 1 and not cast.keywords):
+                continue
+            for load in ast.walk(ret.value):
+                if isinstance(load, ast.Name) and getattr(load, "_binding", None) == binding:
+                    load._nested_text_shape = "cast_float"
 
 
 def _loop_comprehensions(tree: ast.Module, facts: Optional[infer.TypeFacts]) -> None:
