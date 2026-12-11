@@ -6,7 +6,7 @@ pub mut:
 }
 
 fn (mut self A_struct) init() {
-	self.value = self.val
+	self.value = self.val()
 }
 
 fn (self A_struct) val() int {
