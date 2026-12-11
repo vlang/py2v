@@ -5717,11 +5717,14 @@ fn (mut t VTranspiler) class_text_method(node ClassDef, emitted_name string, fie
 
 // visit_assign emits V code for an Assign statement.
 pub fn (mut t VTranspiler) visit_assign(node Assign) string {
+	// a name V has bound keeps its type, also in a block of the module's code, where the
+	// frontend marks no store as a rebinding
+	bound := node.targets.map(it is Name && t.is_bound_in_scope(it.id))
 	code := t.visit_assignment(node, false)
 	// a name takes the V type its first value declares, unless the runtime builds that value
 	typ := if code.contains('pyrt.') { '' } else { t.optional_display_emitted_type(*node.value) }
-	for target in node.targets {
-		if target is Name && target.id !in node.redefined_targets {
+	for i, target in node.targets {
+		if target is Name && target.id !in node.redefined_targets && !bound[i] {
 			t.declared_optional[target.id] = typ
 		}
 	}
