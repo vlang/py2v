@@ -10270,6 +10270,72 @@ def _mark_module_constants(tree: ast.Module, table: Optional[symbols.SymbolTable
     tree._module_consts = [name for _, name, _ in picked]
 
 
+def _refuse_hidden_module_reads(tree: ast.Module, table: Optional[symbols.SymbolTable]) -> None:
+    """Stop at a function's read of a module variable that is not a V constant where the
+    function binds a name of the same V spelling (`N` and a parameter `n`): the variable
+    stays a local of `main`, and V would read the function's own name in its place."""
+    if table is None:
+        return
+    constants = set(getattr(tree, "_module_consts", []))
+    # A single immutable literal assigned before the function is safe to inline,
+    # avoiding both the V spelling collision and a false refusal.
+    literals = {}
+    for stmt in tree.body:
+        if (isinstance(stmt, ast.Assign) and len(stmt.targets) == 1
+                and isinstance(stmt.targets[0], ast.Name)
+                and isinstance(stmt.value, ast.Constant)
+                and type(stmt.value.value) in (int, float, str, bool, type(None))):
+            bid = getattr(stmt.targets[0], "_binding", None)
+            if (bid is not None and not table.bindings[bid].rebound
+                    and (type(stmt.value.value) is not int
+                         or -(2 ** 63) <= stmt.value.value < 2 ** 63)):
+                literals[bid] = (stmt.value.value, stmt.lineno)
+
+    def outermost(sid: Optional[int]) -> Optional[int]:
+        found = None
+        while sid is not None and table.scopes[sid].kind != "module":
+            if table.scopes[sid].kind in ("function", "lambda"):
+                found = sid
+            sid = table.scopes[sid].parent
+        return found
+
+    spelled: Dict[int, set] = {}
+    for b in table.bindings:
+        top = outermost(b.scope)
+        if top is not None:
+            spelled.setdefault(top, set()).add(_v_spelling(b.name))
+
+    class Refuse(ast.NodeTransformer):
+        def __init__(self, names: set, function_line: int) -> None:
+            self.names = names
+            self.function_line = function_line
+
+        def visit_Name(self, node: ast.Name) -> ast.expr:
+            bid = getattr(node, "_binding", None)
+            b = table.bindings[bid] if bid is not None else None
+            if (b is None or not isinstance(node.ctx, ast.Load) or b.scope != 0
+                    or b.declared_global or b.name in constants
+                    or any(how in ("def", "class", "import") for _, _, how in b.sites)
+                    or _v_spelling(b.name) not in self.names):
+                return node
+            literal = literals.get(bid)
+            if literal is not None and literal[1] < self.function_line:
+                return ast.copy_location(ast.Constant(value=literal[0]), node)
+            call = ast.Call(func=ast.Name(id="py2v_unsupported_hidden_module_name", ctx=ast.Load()),
+                            args=[ast.Constant(value=node.id)], keywords=[])
+            return ast.copy_location(call, node)
+
+    for fn in list(ast.walk(tree)):
+        sid = getattr(fn, "_scope_id", None)
+        if (isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda))
+                and sid is not None and outermost(sid) == sid and spelled.get(sid)):
+            refuse = Refuse(spelled[sid], fn.lineno)
+            if isinstance(fn, ast.Lambda):
+                fn.body = refuse.visit(fn.body)
+            else:
+                fn.body = [refuse.visit(stmt) for stmt in fn.body]
+
+
 def _names_read(node: ast.AST) -> set:
     """The bindings of the names an expression or definition reads."""
     return {getattr(name, "_binding", None) for name in ast.walk(node)
@@ -13513,6 +13579,7 @@ def _process_source(source: str, file_path: str, project: Optional[ProjectFacts]
             _box_mixed_displays(tree, table, facts)
             _parameterize_bare_containers(tree, table, facts)
             _mark_module_constants(tree, table, package=project is not None, facts=facts)
+            _refuse_hidden_module_reads(tree, table)
             # Backend comprehension substitution must not rename V's implicit error binding.
             err_bindings = {getattr(target, "_binding", None)
                             for node in ast.walk(tree) if isinstance(node, ast.comprehension)
