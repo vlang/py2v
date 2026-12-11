@@ -2711,10 +2711,13 @@ pub fn dispatch_builtin(mut t VTranspiler, fname string, node Call, args []strin
 		&& (fname in t.module_functions || t.is_bound_in_scope(fname)) {
 		return '', false
 	}
-	// repr() of a value that may be None. Any other repr() is left as it is written.
+	// repr() of an optional or an array-backed scalar tuple needs Python text.
 	if fname == 'repr' && node.func is Name && node.args.len == 1 && node.keywords.len == 0
 		&& fname !in t.module_functions && !t.is_bound_in_scope(fname) {
 		if text := t.optional_text(node.args[0], args[0], true) { return text, true }
+		if node.args[0].loc.bool_text.contains('tuple_') {
+			if text := t.bool_container_text(node.args[0], args[0]) { return text, true }
+		}
 	}
 	result := dispatch_builtin_impl(mut t, fname, node, args)
 	if result.handled && result.using != '' {

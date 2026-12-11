@@ -1696,7 +1696,8 @@ fn (mut t VTranspiler) runtime_helper_declaration(kind string) string {
 		'str_tuple_text' {
 			t.tuple_text_declaration(kind, name)
 		}
-		'list_tuple_float', 'dict_tuple_float', 'list_tuple_str', 'dict_tuple_str' {
+		'list_tuple_float', 'dict_tuple_float', 'list_tuple_str', 'dict_tuple_str',
+		'list_tuple_result', 'dict_tuple_result' {
 			t.tuple_container_declaration(kind, name)
 		}
 		'tuple_quoted_text' {
@@ -11996,6 +11997,9 @@ pub fn (mut t VTranspiler) visit_call(original Call) string {
 }
 
 fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type string) string {
+	if original.api in ['__py2v__.tuple_brace_format', '__py2v__.tuple_percent'] {
+		return t.tuple_format_call(original)
+	}
 	if original.api.starts_with('__py2v__.math_') {
 		return t.visit_stdlib_math(original)
 	}
@@ -15662,6 +15666,14 @@ fn (mut t VTranspiler) fmtval_segment(node FormattedValue) string {
 		WideSink.unapproved
 	}
 	mut expr := t.visit_expr_at(node.value, sink, '')
+	if node.value.loc.bool_text.contains('tuple_') && node.conversion != int(`a`) {
+		spec := node.format_spec or { &Expr(JoinedStr{}) }
+		if spec is JoinedStr && spec.values.len == 0 {
+			if text := t.bool_container_text(node.value, expr) {
+				return '\${${text}}'
+			}
+		}
+	}
 	if t.dynamic_text_value(node.value) {
 		if node.format_spec != none {
 			return '\${${t.unsupported_site('dynamic_format_spec',

@@ -90,6 +90,8 @@ class AnalysisContext:
 
     def bool_text(self, node: ast.AST) -> str:
         """Python text for array-backed tuples and for containers of bools."""
+        if shape := getattr(node, "_tuple_result_text", ""):
+            return shape
         type_id = getattr(node, "_represented", None)
         if self.facts is None or type_id is None:
             return ""
@@ -1597,6 +1599,7 @@ def _refuse_unsupported_format_fields(tree):
                 and _literal_format_text(node) is not None):
             continue
         arguments = [node.func.value] + node.args
+        node._format_positional = len(node.args)
         for keyword in node.keywords:
             arguments += [ast.Constant(value=keyword.arg or "**"), keyword.value]
         node.func = ast.copy_location(ast.Name(id="py2v_unsupported_str_format", ctx=ast.Load()),
@@ -2310,6 +2313,149 @@ def _mark_tuple_properties(tree: ast.Module, facts: Any) -> None:
             item._api = "__py2v__.tuple_property"
 
 
+def _plan_tuple_text_formats(tree: ast.Module, facts: Any) -> None:
+    """Resolve literal format fields before V can reorder or repeat their arguments."""
+    if facts is None:
+        return
+    context = AnalysisContext(facts=facts)
+
+    def plan(node, kind, args, parts):
+        call = ast.Call(func=ast.Name(id="py2v_" + kind, ctx=ast.Load()), keywords=[],
+                        args=args + [ast.List(elts=[ast.Constant(value=p) for p in parts],
+                                              ctx=ast.Load())])
+        call._api = "__py2v__." + kind
+        call._runtime_annotation = "string"
+        node._tuple_text_call = ast.fix_missing_locations(ast.copy_location(call, node))
+
+    for node in ast.walk(tree):
+        if (isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mod)
+                and isinstance(node.left, ast.Constant) and isinstance(node.left.value, str)
+                and isinstance(node.right, ast.Name)):
+            value = node.right
+            tag = context.bool_text(value)
+            type_id = getattr(value, "_type", None)
+            if tag not in ("tuple_float", "tuple_str") or type_id is None:
+                continue
+            typ = facts.types[type_id]
+            fields = re.split(r"(%[%sr])", node.left.value)
+            count = sum(part in ("%s", "%r") for part in fields[1::2])
+            if (typ["k"] == "tuple" and count == len(typ["elems"]) and count
+                    and all("%" not in part for part in fields[::2])):
+                plan(node, "tuple_percent", [value], fields)
+            continue
+        if not isinstance(node, ast.Call):
+            continue
+        if hasattr(node, "_format_positional"):
+            start = 1 + node._format_positional
+            template = node.args[0]
+            positional = node.args[1:start]
+            keys = node.args[start::2]
+            if not all(isinstance(k, ast.Constant) and k.value != "**" for k in keys):
+                continue
+            named = [(k.value, v) for k, v in zip(keys, node.args[start + 1::2])]
+        elif (isinstance(node.func, ast.Attribute) and node.func.attr == "format"):
+            template = node.func.value
+            positional = node.args
+            named = [(kw.arg, kw.value) for kw in node.keywords]
+        else:
+            continue
+        if (not isinstance(template, ast.Constant) or not isinstance(template.value, str)
+                or any(k is None for k, _ in named)
+                or any(isinstance(a, ast.Starred) for a in positional)):
+            continue
+        args = positional + [v for _, v in named]
+        tags = [context.bool_text(a) for a in args]
+        if (not any("tuple_" in tag for tag in tags)
+                or any(isinstance(a, ast.Call) and tag.startswith("tuple_")
+                       for a, tag in zip(args, tags))):
+            continue
+        names = {k: i + len(positional) for i, (k, _) in enumerate(named)}
+        automatic = 0
+        numbered = False
+        parts = []
+        try:
+            for literal, field, spec, conversion in Formatter().parse(template.value):
+                parts.append(literal)
+                if field is None:
+                    continue
+                if field == "":
+                    if numbered or automatic >= len(positional):
+                        break
+                    index = automatic
+                    automatic += 1
+                elif re.fullmatch(r"[0-9]{1,8}", field):
+                    numbered = True
+                    index = int(field)
+                    if automatic or index >= len(positional):
+                        break
+                elif field in names:
+                    index = names[field]
+                else:
+                    break
+                if spec or conversion not in (None, "s", "r"):
+                    break
+                if "tuple_" not in tags[index] and (
+                        conversion is not None or _flat_kind(args[index], facts)
+                        not in ("bool", "int", "float", "str")):
+                    break
+                parts.append(index)
+            else:
+                indices = [i for i in parts if isinstance(i, int)]
+                node._tuple_format_result = True
+                if indices != list(range(len(args))) or hasattr(node, "_format_positional"):
+                    plan(node, "tuple_brace_format", args, parts)
+        except ValueError:
+            pass
+
+
+def _mark_tuple_text_results(tree: ast.Module, table: Any, facts: Any) -> None:
+    """Keep Python string quoting when the text of a tuple is itself a container item."""
+    if table is None or facts is None or table.scopes[0].has_star_import:
+        return
+    nodes = list(ast.walk(tree))
+    context = AnalysisContext(facts=facts)
+    evidence = string_sites.StringSites(nodes, table)
+
+    def origin(node):
+        key = evidence.alias_origin(node)
+        if key is None:
+            return node
+        values = evidence.assignments.get(key, ())
+        return values[0] if len(values) == 1 else node
+
+    def rendered(node, visiting=frozenset()):
+        node = origin(node)
+        if getattr(node, "_tuple_text_call", None) or getattr(node, "_tuple_format_result", False):
+            return True
+        if isinstance(node, ast.JoinedStr):
+            return any(isinstance(p, ast.FormattedValue) and "tuple_" in context.bool_text(p.value)
+                       for p in node.values)
+        if not isinstance(node, ast.Call) or node in visiting:
+            return False
+        if (not node.keywords and len(node.args) == 1
+                and any(string_sites.builtin(node.func, name) for name in ("str", "repr"))):
+            return "tuple_" in context.bool_text(node.args[0])
+        fn = evidence.functions.get(string_sites.binding(node.func))
+        return bool(fn and len(fn.body) == 1 and isinstance(fn.body[0], ast.Return)
+                    and rendered(fn.body[0].value, visiting | {node}))
+
+    for node in nodes:
+        source = origin(node)
+        if isinstance(source, ast.List):
+            values = source.elts
+            shape = "list_tuple_result"
+        elif (isinstance(source, ast.Dict) and all(k is not None
+                and _flat_kind(k, facts) in ("str", "int", "bool") for k in source.keys)):
+            values = source.values
+            shape = "dict_tuple_result"
+        else:
+            continue
+        converted = [rendered(value) for value in values]
+        if any(converted) and all(done or _flat_kind(value, facts) == "str"
+                                  for value, done in zip(values, converted)):
+            node._tuple_result_text = shape
+
+
 def _declared_bool_text(annotation: str) -> str:
     """AnalysisContext.bool_text for a value declared as the type `annotation` names."""
     aliases = {"List": "list", "Dict": "dict", "Tuple": "tuple", "Set": "set"}
@@ -2390,6 +2536,8 @@ def _node_to_dict(node: ast.AST, mutable_vars: Set[str],
     """
     if ctx is None:
         ctx = AnalysisContext.empty()
+    if planned := getattr(node, "_tuple_text_call", None):
+        return _node_to_dict(planned, mutable_vars, redefined, ctx)
     if (isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub)
             and isinstance(node.operand, ast.Constant) and type(node.operand.value) is int
             and node.operand.value >= 2**63):
@@ -13271,6 +13419,8 @@ def _process_source(source: str, file_path: str, project: Optional[ProjectFacts]
 
     _mark_project_class_references(tree, table, project)
     _mark_tuple_properties(tree, facts)
+    _plan_tuple_text_formats(tree, facts)
+    _mark_tuple_text_results(tree, table, facts)
     _mark_declared_callees(tree, table)
     if table is not None:
         _mark_literal_list_semantics(tree)
