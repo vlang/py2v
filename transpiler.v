@@ -438,9 +438,9 @@ fn (mut t VTranspiler) renamed_static_member(node Attribute) ?string {
 		prefix = '${owner.v_module}.'
 	}
 	if path in t.registry.class_names {
-		return '${prefix}${to_symbol_ident(cls)}_${escape_leading_underscore(node.attr)}'
+		return '${prefix}${to_symbol_ident(cls)}_${t.field_ident(node.attr)}'
 	}
-	return '${prefix}${cls}.${escape_keyword(escape_leading_underscore(node.attr))}'
+	return '${prefix}${cls}.${escape_keyword(t.field_ident(node.attr))}'
 }
 
 // new_transpiler creates a new VTranspiler instance
@@ -4593,7 +4593,11 @@ pub fn (mut t VTranspiler) visit_function_def(node FunctionDef) string {
 	} else if v_name := python_dunder_method_names[node.name] {
 		emit_name = v_name
 	} else {
-		emit_name = escape_leading_underscore(node.name)
+		emit_name = if node.is_class_method {
+			t.method_ident(node)
+		} else {
+			escape_leading_underscore(node.name)
+		}
 		// V reserves a few names for its own intrinsics, so a function declared
 		// under one of them can never be called.
 		if !node.is_class_method {
@@ -4606,9 +4610,9 @@ pub fn (mut t VTranspiler) visit_function_def(node FunctionDef) string {
 		owner := t.local_class_name(node.class_name)
 		emit_name = if !t.nominal_enums[node.class_name]
 			&& '${t.current_dotted}.${node.class_name}' in t.registry.class_names {
-			'${to_symbol_ident(owner)}_${escape_leading_underscore(member)}'
+			'${to_symbol_ident(owner)}_${t.field_ident(member)}'
 		} else {
-			'${owner}.${escape_keyword(escape_leading_underscore(member))}'
+			'${owner}.${escape_keyword(t.field_ident(member))}'
 		}
 		dunder_comment = '// @${node.decorator_kind}\n'
 	}
@@ -5284,10 +5288,11 @@ fn (mut t VTranspiler) visit_protocol_class(node ClassDef, emitted_name string) 
 					ret_type = t.typename_from_annotation(*ret)
 				}
 			}
+			name := t.field_names[fd.name] or { fd.name }
 			sig := if ret_type.len > 0 {
-				'\t${fd.name}(${args_strs.join(', ')}) ${ret_type}'
+				'\t${name}(${args_strs.join(', ')}) ${ret_type}'
 			} else {
-				'\t${fd.name}(${args_strs.join(', ')})'
+				'\t${name}(${args_strs.join(', ')})'
 			}
 			methods << sig
 		}
@@ -12053,6 +12058,10 @@ fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type
 	if original.api in ['__py2v__.tuple_brace_format', '__py2v__.tuple_percent'] {
 		return t.tuple_format_call(original)
 	}
+	if original.api == '__py2v__.unsafe_uppercase_virtual_override' {
+		return t.unsupported_site('uppercase_virtual_override',
+			'inherited method uses embedded base rather than Python subclass dispatch', '')
+	}
 	if original.api == '__py2v__.class_len' {
 		mut direct := original
 		direct.api = ''
@@ -12601,10 +12610,10 @@ fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type
 				&& !t.is_bound_in_scope(recv_name) && recv_name !in t.module_idents
 				&& recv_name !in t.local_idents {
 				owner := t.local_class_name(recv_name)
-				v_method := escape_keyword(escape_leading_underscore(attr_node.attr))
+				v_method := escape_keyword(t.field_ident(attr_node.attr))
 				if '${t.current_dotted}.${recv_name}' in t.registry.class_names
 					&& !t.nominal_enums[recv_name] {
-					return '${to_symbol_ident(owner)}_${escape_leading_underscore(attr_node.attr)}(${vargs.join(', ')})'
+					return '${to_symbol_ident(owner)}_${t.field_ident(attr_node.attr)}(${vargs.join(', ')})'
 				}
 				return '${owner}.${v_method}(${vargs.join(', ')})'
 			}
@@ -12702,10 +12711,11 @@ fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type
 					if method == '__init__' || t.mut_receiver_methods['${base_name}_${v_method}'] {
 						recv = 'mut self'
 					}
+					v_called := t.field_names[method] or { v_method }
 					if vargs.len > 0 {
-						return '${recv}.${base_name}.${v_method}(${vargs.join(', ')})'
+						return '${recv}.${base_name}.${v_called}(${vargs.join(', ')})'
 					}
-					return '${recv}.${base_name}.${v_method}()'
+					return '${recv}.${base_name}.${v_called}()'
 				}
 				mut unresolved_args := []string{}
 				for arg in super_call.args { unresolved_args << t.visit_expr(arg) }
@@ -13493,7 +13503,9 @@ fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type
 				// Not a known builtin method: forward it as an ordinary V method
 				// call. Falling through here used to drop the call entirely and
 				// evaluate to the bare receiver.
-				v_method := python_dunder_method_names[method] or { escape_keyword(escape_leading_underscore(method)) }
+				v_method := python_dunder_method_names[method] or {
+					t.member_name(attr_node) or { escape_keyword(escape_leading_underscore(method)) }
+				}
 				mut call := if vargs.len > 0 {
 					'${obj}.${v_method}(${vargs.join(', ')})'
 				} else {
@@ -13595,7 +13607,7 @@ fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type
 	if node.func is Attribute || (node.func is Name && fname.contains('.')
 		&& t.registry.dotted_for_v_module(fname.all_before_last('.')) != '') {
 		method := if node.func is Attribute {
-			escape_leading_underscore(node.func.attr)
+			t.member_name(node.func) or { escape_leading_underscore(node.func.attr) }
 		} else {
 			ctor_lookup
 		}
@@ -14195,6 +14207,15 @@ pub fn (mut t VTranspiler) visit_attribute(node Attribute) string {
 // field_ident is the V name of the field or method Python calls `name`.
 fn (t &VTranspiler) field_ident(name string) string {
 	return t.field_names[name] or { escape_leading_underscore(name) }
+}
+
+// method_ident is the V name a method is declared under. A property or a method
+// with another decorator keeps a name V rejects, since V reads it without a call.
+fn (t &VTranspiler) method_ident(node FunctionDef) string {
+	if node.decorator_list.len == 0 || node.decorator_kind in ['staticmethod', 'classmethod'] {
+		return t.field_ident(node.name)
+	}
+	return escape_leading_underscore(node.name)
 }
 
 // member_name is the V name of the field or method `node` reaches when V rejects its

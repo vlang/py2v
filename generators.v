@@ -501,10 +501,10 @@ fn (mut t VTranspiler) prepare_generator_call(call Call, sig ?GeneratorSignature
 				] {
 					return PreparedGeneratorCall{}
 				}
-				method_name := escape_keyword(escape_leading_underscore(member.attr))
+				method_name := escape_keyword(t.field_ident(member.attr))
 				producer = if !t.nominal_enums[found.static_class]
 					&& '${t.current_dotted}.${found.static_class}' in t.registry.class_names {
-					'${to_symbol_ident(owner)}_${escape_leading_underscore(member.attr)}'
+					'${to_symbol_ident(owner)}_${t.field_ident(member.attr)}'
 				} else {
 					'${owner}.${method_name}'
 				}

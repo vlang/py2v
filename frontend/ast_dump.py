@@ -1688,6 +1688,39 @@ _DUNDER_V_OP: Dict[str, str] = {
 }
 
 
+
+def _refuse_unsafe_uppercase_overrides(tree):
+    # V dispatches an inherited method on the embedded base, not the Python
+    # subclass. A newly supported uppercase override can therefore be bypassed.
+    classes = {c.name: c for c in tree.body if isinstance(c, ast.ClassDef)}
+    unsafe = set()
+    for cls in classes.values():
+        if len(cls.bases) != 1 or not isinstance(cls.bases[0], ast.Name):
+            continue
+        base = classes.get(cls.bases[0].id)
+        if base is None:
+            continue
+        own = {f.name for f in cls.body if isinstance(f, ast.FunctionDef)
+               and re.search("[A-Z]", f.name)}
+        old = {f.name for f in base.body if isinstance(f, ast.FunctionDef)}
+        overridden = own & old
+        if not overridden:
+            continue
+        if any(isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+               and n.func.attr in overridden and isinstance(n.func.value, ast.Name)
+               and n.func.value.id == "self"
+               for method in base.body if isinstance(method, ast.FunctionDef)
+               for n in ast.walk(method)):
+            unsafe.add(getattr(cls, "_binding", None))
+    unsafe.discard(None)
+    if not unsafe:
+        return
+    for node in ast.walk(tree):
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                and getattr(node.func, "_binding", None) in unsafe):
+            node._stdlib_operation = "__py2v__.unsafe_uppercase_virtual_override"
+
+
 def _lower_named_dunder_operations(tree, facts):
     """Call Python's own hooks where V cannot overload the operator.
 
@@ -13556,6 +13589,7 @@ def _process_source(source: str, file_path: str, project: Optional[ProjectFacts]
     if table is not None and facts is not None:
         _reduce_masked_recurrences(tree, table, facts)
     _plan_closures(tree, table, facts)
+    _refuse_unsafe_uppercase_overrides(tree)
     _lower_named_dunder_operations(tree, facts)
     _plan_bound_appends(tree, table, facts)
     _mark_bound_generator_sums(tree)
