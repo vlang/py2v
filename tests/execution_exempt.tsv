@@ -189,6 +189,7 @@ translated_attr_with_global	differs	line 1: CPython [1], V [0]
 triangle_buggy	needs-dependency	Imports adt and py2many.smt, which the suite does not install.
 true_division	differs	line 11: CPython [11.313708498984761], V [11.31370849898476]	windows
 truth_native_objects	needs-sqlite	V cannot link thirdparty/sqlite.	windows
+truth_optional_choice_computed	does-not-compile	`?&Node` cannot be used as `&Node`, unwrap the option first. Deliberate: the first operand of each choice is computed, and V would compute it twice, so the file stays as on master.
 truth_optional_hooks	does-not-compile	non-bool type `?&Bag` used as if condition. Deliberate: Bag defines __len__ and Flag __bool__, whose truth is not read from a V Optional, so the file stays as on master.
 truth_optional_instances	needs-sqlite	V cannot link thirdparty/sqlite.	windows
 truth_optional_owner_call	does-not-compile	non-bool type `?int` used as if condition. Deliberate: the program binds a second name to a Stack, which V would copy, so the file stays as on master.
