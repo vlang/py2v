@@ -1,6 +1,6 @@
 """Names of itertools functions that are not itertools' where the call is made."""
 
-from itertools import combinations, permutations, product
+from itertools import combinations, combinations_with_replacement, permutations, product
 
 
 def own() -> int:
@@ -23,6 +23,16 @@ def own_permutations() -> int:
     return total
 
 
+def own_selections() -> int:
+    def combinations_with_replacement(items: list[int], r: int) -> list[list[int]]:
+        return [items, [r, r]]
+
+    total = 0
+    for a, b in combinations_with_replacement([2, 3], 2):
+        total += a * b
+    return total
+
+
 def library() -> int:
     total = 0
     for perm in permutations([1, 2]):
@@ -31,7 +41,9 @@ def library() -> int:
         total += a * b
     for c, d in product([1], [2]):
         total += c + d
+    for e, f in combinations_with_replacement([1, 2], 2):
+        total += e * f
     return total
 
 
-print(own(), own_permutations(), library())
+print(own(), own_permutations(), own_selections(), library())

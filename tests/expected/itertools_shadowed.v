@@ -28,26 +28,48 @@ fn own_permutations() int {
 	return total
 }
 
+fn own_selections() int {
+	combinations_with_replacement := fn (items []int, r int) [][]int {
+		return [items, [r, r]]
+	}
+	mut total := 0
+	py2v_seq5 := combinations_with_replacement([2, 3], 2)
+	for py2v_item6 in py2v_seq5 {
+		if py2v_item6.len != 2 { panic('ValueError: wrong number of values to unpack') }
+		a := py2v_item6[0]
+		b := py2v_item6[1]
+		total = py2v_integer_add1(total, int(py2v_integer_mul1(a, b, 'itertools_shadowed.py:32', 'multiplication')), 'itertools_shadowed.py:32', 'addition')
+	}
+	return total
+}
+
 fn library() int {
 	mut total := 0
 	for perm in py2v_permutations1([1, 2]) {
-		py2v_old5 := total
-		py2v_aug_result6 := py2v_integer_add1(py2v_old5, perm[0], 'itertools_shadowed.py:29', 'addition')
-		total = py2v_aug_result6
+		py2v_old7 := total
+		py2v_aug_result8 := py2v_integer_add1(py2v_old7, perm[0], 'itertools_shadowed.py:39', 'addition')
+		total = py2v_aug_result8
 	}
-	py2v_seq7 := py2v_combinations1([1, 2, 3], 2)
-	for py2v_item8 in py2v_seq7 {
-		if py2v_item8.len != 2 { panic('ValueError: wrong number of values to unpack') }
-		a := py2v_item8[0]
-		b := py2v_item8[1]
-		total = py2v_integer_add1(total, int(py2v_integer_mul1(a, b, 'itertools_shadowed.py:31', 'multiplication')), 'itertools_shadowed.py:31', 'addition')
-	}
-	py2v_seq9 := py2v_product1([[1], [2]], 1)
+	py2v_seq9 := py2v_combinations1([1, 2, 3], 2)
 	for py2v_item10 in py2v_seq9 {
 		if py2v_item10.len != 2 { panic('ValueError: wrong number of values to unpack') }
-		c := py2v_item10[0]
-		d := py2v_item10[1]
-		total = py2v_integer_add1(total, int(c + d), 'itertools_shadowed.py:33', 'addition')
+		a := py2v_item10[0]
+		b := py2v_item10[1]
+		total = py2v_integer_add1(total, int(py2v_integer_mul1(a, b, 'itertools_shadowed.py:41', 'multiplication')), 'itertools_shadowed.py:41', 'addition')
+	}
+	py2v_seq11 := py2v_product1([[1], [2]], 1)
+	for py2v_item12 in py2v_seq11 {
+		if py2v_item12.len != 2 { panic('ValueError: wrong number of values to unpack') }
+		c := py2v_item12[0]
+		d := py2v_item12[1]
+		total = py2v_integer_add1(total, int(c + d), 'itertools_shadowed.py:43', 'addition')
+	}
+	py2v_seq13 := py2v_combinations_with_replacement1([1, 2], 2)
+	for py2v_item14 in py2v_seq13 {
+		if py2v_item14.len != 2 { panic('ValueError: wrong number of values to unpack') }
+		e := py2v_item14[0]
+		f := py2v_item14[1]
+		total = py2v_integer_add1(total, int(py2v_integer_mul1(e, f, 'itertools_shadowed.py:45', 'multiplication')), 'itertools_shadowed.py:45', 'addition')
 	}
 	return total
 }
@@ -104,6 +126,16 @@ fn py2v_slice_step1[T](values []T, lower ?int, upper ?int, step int) []T {
 		}
 	}
 	return result
+}
+
+@[inline]
+fn py2v_integer_mul1(a int, b int, site string, operation string) int {
+	max := int(9223372036854775807)
+	min := -max - 1
+	if (a > 0 && ((b > 0 && a > max / b) || b < min / a)) || (a < 0 && ((b > 0 && a < min / b) || (b < 0 && a < max / b))) {
+		py2v_integer_overflow1(site, operation)
+	}
+	return a * b
 }
 
 struct Py2vPermutations1[T] {
@@ -204,16 +236,6 @@ fn (mut c Py2vCombinations1[T]) next() ?[]T {
 	return c.indices.map(c.pool[it])
 }
 
-@[inline]
-fn py2v_integer_mul1(a int, b int, site string, operation string) int {
-	max := int(9223372036854775807)
-	min := -max - 1
-	if (a > 0 && ((b > 0 && a > max / b) || b < min / a)) || (a < 0 && ((b > 0 && a < min / b) || (b < 0 && a < max / b))) {
-		py2v_integer_overflow1(site, operation)
-	}
-	return a * b
-}
-
 struct Py2vProduct1[T] {
 	pools [][]T
 mut:
@@ -262,6 +284,51 @@ fn (mut c Py2vProduct1[T]) next() ?[]T {
 	return []T{len: c.pools.len, init: c.pools[index][c.indices[index]]}
 }
 
+struct Py2vCombinationsWithReplacement1[T] {
+	pool []T
+mut:
+	indices []int
+	started bool
+	done    bool
+}
+
+fn py2v_combinations_with_replacement1[T](items []T, r int) Py2vCombinationsWithReplacement1[T] {
+	if r < 0 {
+		panic('ValueError: r cannot be negative')
+	}
+	if i64(r) > i64(9223372036854775807) / i64(sizeof(int)) {
+		panic('MemoryError')
+	}
+	return Py2vCombinationsWithReplacement1[T]{
+		pool:    items.clone()
+		indices: []int{len: r}
+		done:    items.len == 0 && r > 0
+	}
+}
+
+fn (mut c Py2vCombinationsWithReplacement1[T]) next() ?[]T {
+	if c.done {
+		return none
+	}
+	if c.started {
+		n, r := c.pool.len, c.indices.len
+		mut i := r - 1
+		for i >= 0 && c.indices[i] == n - 1 {
+			i--
+		}
+		if i < 0 {
+			c.done = true
+			return none
+		}
+		c.indices[i]++
+		for j in i + 1 .. r {
+			c.indices[j] = c.indices[i]
+		}
+	}
+	c.started = true
+	return c.indices.map(c.pool[it])
+}
+
 fn main() {
-	println('${own()} ${own_permutations()} ${library()}')
+	println('${own()} ${own_permutations()} ${own_selections()} ${library()}')
 }

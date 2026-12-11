@@ -15,8 +15,9 @@ import sys
 
 import string_sites
 
-FUNCTIONS = ("permutations", "combinations", "product", "count")
+FUNCTIONS = ("permutations", "combinations", "combinations_with_replacement", "product", "count")
 API = "__py2v__.itertools_"
+_INDEXED = ("permutations", "combinations_with_replacement")
 _READERS = ("sum", "len", "min", "max", "list", "sorted")
 _SCALARS = ("int", "float", "str", "bool")
 _MAX_INDEX_COUNT = sys.maxsize // struct.calcsize("n")
@@ -209,7 +210,7 @@ class _Calls:
             return False
         func = parent.func
         if isinstance(func, ast.Name):
-            if name == "permutations" and _builtin_call(parent, "list"):
+            if name in _INDEXED and _builtin_call(parent, "list"):
                 user = self.parents.get(id(parent))
                 # V cannot pass a clone expression as a mutable argument. Keep
                 # master when the callee could require a mutable argument.
@@ -264,7 +265,7 @@ def candidates(tree, table):
         if shape is None or not calls.target_fits(name, call, loop.target):
             continue
         pools, sizes = shape
-        if name == "permutations" and sizes:
+        if name in _INDEXED and sizes:
             # CPython converts r to Py_ssize_t and allocates an array of r Py_ssize_t
             # counters, even when the pool is smaller.
             size = _literal(sizes[0])
@@ -321,7 +322,7 @@ def confirm(tree, facts, calls):
         pools, counts = _shape(name, call)
         kinds = {element(pool) for pool in pools}
         if (None in kinds or len(kinds) > 1 or any(entry(n).get("k") != "int" for n in counts)
-                or name == "permutations" and _builtin_call(pools[0], "list")
+                or name in _INDEXED and _builtin_call(pools[0], "list")
                 and (calls.owner(call) in set_scopes or any(entry(arg).get("k") == "set" for arg in pools[0].args))):
             _drop(call)
             dropped = True
