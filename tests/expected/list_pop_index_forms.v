@@ -32,11 +32,9 @@ fn other_forms() {
 	mut fs := [1.5, 2.5, 3.5]
 	println('${py2v_float_text1(py2v_list_pop1[f64](mut fs, 0))} ${py2v_float_text1(py2v_list_pop1[f64](mut fs, -1))} ${fs}')
 	mut bs := [true, false, true]
-	println((if py2v_list_pop1[bool](mut bs, 1) { 'True' } else { 'False' }).str() + ' ' + (bs.len).str() + ' ' + (if bs[0] {
-		'True'
-	} else {
-		'False'
-	}).str() + ' ' + (if bs[bs.len - 1] { 'True' } else { 'False' }).str())
+	println([(if py2v_list_pop1[bool](mut bs, 1) { 'True' } else { 'False' }).str(), (bs.len).str(),
+		(if bs[0] { 'True' } else { 'False' }).str(),
+		(if bs[bs.len - 1] { 'True' } else { 'False' }).str()].join(' '))
 	mut grid := [[1], [2, 3], [4]]
 	row := py2v_list_pop1[[]int](mut grid, 0)
 	println('${row} ${grid}')

@@ -58,7 +58,7 @@ fn main() {
 	mut stack := py2v_new_stack()
 	stack.push(1)
 	stack.push(2)
-	println((stack.peek()).str() + ' ' + (py2v_some1(py2v_some1(stack.top, 'next').next, 'val').val).str())
+	println([(stack.peek()).str(), (py2v_some1(py2v_some1(stack.top, 'next').next, 'val').val).str()].join(' '))
 	stack.clear()
 	println(if stack.top == none { 'True' } else { 'False' })
 	println(stack.peek())

@@ -39,5 +39,5 @@ fn py2v_integer_add1(a int, b int, site string, operation string) int {
 
 fn main() {
 	s := Store{}
-	println((s.pick('a')).str() + ' ' + (s.pick('z')).str() + ' ' + (s.total()).str())
+	println([(s.pick('a')).str(), (s.pick('z')).str(), (s.total()).str()].join(' '))
 }

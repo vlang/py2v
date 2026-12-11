@@ -83,11 +83,8 @@ fn main() {
 		t.record(s)
 	}
 	println('${pyrt.str(t.best)} ${pyrt.str(t.total)}')
-	println((if t.ahead(5) { 'True' } else { 'False' }).str() + ' ' + (if t.ahead(12) {
-		'True'
-	} else {
-		'False'
-	}).str())
+	println([(if t.ahead(5) { 'True' } else { 'False' }).str(),
+		(if t.ahead(12) { 'True' } else { 'False' }).str()].join(' '))
 	println(t.summary())
 	t.total = pyrt.plus(t.total, pyrt.box(0.5))
 	println(pyrt.str(t.total))

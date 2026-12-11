@@ -255,9 +255,6 @@ fn main() {
 	println('${py2v_format1(42, '', '', '', true, py2v_format_nested_size1(w), '', -1, 'd')}|')
 	println('${py2v_format_nested_width1('xyz', py2v_format_nested_size1(w), '')}|')
 	println('${py2v_bit_length1(true)} ${py2v_bit_length1(false)}')
-	println((if py2v_is_integer1(2) { 'True' } else { 'False' }).str() + ' ' + (if py2v_is_integer1(true) {
-		'True'
-	} else {
-		'False'
-	}).str())
+	println([(if py2v_is_integer1(2) { 'True' } else { 'False' }).str(),
+		(if py2v_is_integer1(true) { 'True' } else { 'False' }).str()].join(' '))
 }

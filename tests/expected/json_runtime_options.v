@@ -10,7 +10,10 @@ fn report_py(names &pyrt.ListRef[string], scores map[string]int) !string {
 		'names': pyrt.box(names)
 		'count': pyrt.box(names.items.len)
 	}
-	return json.dumps(pyrt.box(payload), indent: 2)! + json.dumps(pyrt.box(scores), sort_keys: true)! + json.dumps(pyrt.box(names))!
+	return [
+		[json.dumps(pyrt.box(payload), indent: 2)!, json.dumps(pyrt.box(scores), sort_keys: true)!].join(''),
+		json.dumps(pyrt.box(names))!,
+	].join('')
 }
 
 fn py2v_entry1() ! {

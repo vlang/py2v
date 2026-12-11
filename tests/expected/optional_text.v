@@ -158,7 +158,8 @@ fn main_func() {
 		'r': shelf.ratio
 	})).str())
 	drawer := py2v_new_drawer(none, 'low')
-	println((py2v_optional_text1(drawer.first())).str() + ' ' + (py2v_optional_text1(drawer.label)).str() + ' ' + (py2v_optional_text1(Shelf.parse('12'))).str() + ' ' + (py2v_optional_text1(Shelf.parse('x'))).str())
+	println([(py2v_optional_text1(drawer.first())).str(), (py2v_optional_text1(drawer.label)).str(),
+		(py2v_optional_text1(Shelf.parse('12'))).str(), (py2v_optional_text1(Shelf.parse('x'))).str()].join(' '))
 	flag := true
 	point := py2v_new_point(5, 6)
 	tag := py2v_new_tag('c')

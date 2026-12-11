@@ -131,20 +131,20 @@ fn main() {
 		}
 		return py2v_comp_result10
 	})(prices))
-	println((py2v_integer_inferred_sum1((fn (py2v_comp_map13 map[string]int) []i64 {
+	println([(py2v_integer_inferred_sum1((fn (py2v_comp_map13 map[string]int) []i64 {
 		mut py2v_comp_result14 := []i64{}
 		for py2v_comp_key15, py2v_comp_value16 in py2v_comp_map13 {
 			py2v_comp_result14 << py2v_integer_power1(py2v_comp_value16, 2, 'comp_target_items.py:14')
 		}
 		return py2v_comp_result14
-	})(prices), 0, 'comp_target_items.py:14')).str() + ' ' + (arrays.max((fn (py2v_comp_map17 map[string]int) []i64 {
+	})(prices), 0, 'comp_target_items.py:14')).str(), (arrays.max((fn (py2v_comp_map17 map[string]int) []i64 {
 		mut py2v_comp_result18 := []i64{}
 		for py2v_comp_key19, py2v_comp_value20 in py2v_comp_map17 {
 			py2v_comp_result18 << py2v_integer_power1(py2v_comp_value20, 2, 'comp_target_items.py:14')
 		}
 		return py2v_comp_result18
-	})(prices)) or { panic('!') }).str())
-	println((if (fn (py2v_comp_map21 map[string]int) []bool {
+	})(prices)) or { panic('!') }).str()].join(' '))
+	println([(if (fn (py2v_comp_map21 map[string]int) []bool {
 		mut py2v_comp_result22 := []bool{}
 		for py2v_comp_key23, py2v_comp_value24 in py2v_comp_map21 {
 			py2v_comp_result22 << py2v_integer_power1(py2v_comp_value24, 2, 'comp_target_items.py:15') > 9
@@ -154,7 +154,7 @@ fn main() {
 		'True'
 	} else {
 		'False'
-	}).str() + ' ' + (if (fn (py2v_comp_map25 map[string]int) []bool {
+	}).str(), (if (fn (py2v_comp_map25 map[string]int) []bool {
 		mut py2v_comp_result26 := []bool{}
 		for py2v_comp_key27, py2v_comp_value28 in py2v_comp_map25 {
 			py2v_comp_result26 << py2v_integer_power1(py2v_comp_value28, 2, 'comp_target_items.py:15') > 9
@@ -164,7 +164,7 @@ fn main() {
 		'True'
 	} else {
 		'False'
-	}).str())
+	}).str()].join(' '))
 	println((fn (py2v_comp_map29 map[string]int) []string {
 		mut py2v_comp_result30 := []string{}
 		for py2v_comp_key31, py2v_comp_value32 in py2v_comp_map29 {

@@ -22,11 +22,8 @@ fn build_py() !Any {
 
 fn show_py() ! {
 	values := build_py()!
-	println((count(values)).str() + ' ' + (if contains(values, 'red') { 'True' } else { 'False' }).str() + ' ' + (if contains(values, 'green') {
-		'True'
-	} else {
-		'False'
-	}).str())
+	println([(count(values)).str(), (if contains(values, 'red') { 'True' } else { 'False' }).str(),
+		(if contains(values, 'green') { 'True' } else { 'False' }).str()].join(' '))
 	alias := pyrt.call_method(pyrt.box(values), 'copy', [])!
 	println((pyrt.length(alias)).str() + ' ' + (if pyrt.eq(alias, values) {
 		'True'

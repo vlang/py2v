@@ -33,5 +33,5 @@ fn py2v_integer_mul1(a int, b int, site string, operation string) int {
 }
 
 fn main() {
-	println((Base{}.rows()).str() + ' ' + (Over{}.rows()).str())
+	println([(Base{}.rows()).str(), (Over{}.rows()).str()].join(' '))
 }

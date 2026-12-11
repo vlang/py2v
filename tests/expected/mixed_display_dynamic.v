@@ -15,7 +15,7 @@ fn describe_py(record Any, label string) !string {
 	}
 	row := [pyrt.box(label), pyrt.item_at(record, pyrt.box('count')),
 		pyrt.box(pyrt.to_float(pyrt.box(1.5)))]
-	return json.dumps(pyrt.box(summary))! + ' ' + json.dumps(pyrt.box(row))!
+	return [json.dumps(pyrt.box(summary))! + ' ', json.dumps(pyrt.box(row))!].join('')
 }
 
 fn py2v_entry1() ! {

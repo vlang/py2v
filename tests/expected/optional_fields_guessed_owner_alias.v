@@ -68,9 +68,6 @@ fn main() {
 	mut other := queue
 	other.put(1)
 	queue.put(2)
-	println((queue.get()).str() + ' ' + (other.get()).str() + ' ' + (if queue.head == none {
-		'True'
-	} else {
-		'False'
-	}).str())
+	println([(queue.get()).str(), (other.get()).str(),
+		(if queue.head == none { 'True' } else { 'False' }).str()].join(' '))
 }

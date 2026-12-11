@@ -276,17 +276,16 @@ fn main() {
 	b.add(4)
 	mut x := py2v_new_box()
 	x.add(1)
-	println((py2v_class_len1(b.len())).str() + ' ' + (py2v_class_len1(b.len()) + 1).str() + ' ' + (size(b)).str() + ' ' + (py2v_class_len1(x.len())).str() + ' ' + ([
-		py2v_class_len1(b.len()),
-		py2v_class_len1(x.len()),
-	]).str() + ' ' + (if py2v_class_len1(b.len()) > py2v_class_len1(x.len()) {
-		'True'
-	} else {
-		'False'
-	}).str() + ' ' + ([1, 2, 3].len).str())
+	println([(py2v_class_len1(b.len())).str(), (py2v_class_len1(b.len()) + 1).str(), (size(b)).str(),
+		(py2v_class_len1(x.len())).str(), ([py2v_class_len1(b.len()), py2v_class_len1(x.len())]).str(),
+		(if py2v_class_len1(b.len()) > py2v_class_len1(x.len()) { 'True' } else { 'False' }).str(),
+		([1, 2, 3].len).str()].join(' '))
 	t := [py2v_class_len1(b.len()), py2v_class_len1(x.len())]
 	d := {
 		'b': py2v_class_len1(b.len())
 	}
-	println((py2v_int_tuple_text1(t)).str() + ' ' + d.str() + ' ' + (math.abs(py2v_class_len1(b.len()) - 10)).str() + ' ' + (-py2v_class_len1(x.len())).str() + ' ' + (math.divide_floored[int](py2v_class_len1(b.len()), 2).quot).str() + ' ' + ('${py2v_format1(py2v_class_len1(b.len()), '', '>', '', false, 3, '', -1, '')}').str())
+	println([(py2v_int_tuple_text1(t)).str(), d.str(), (math.abs(py2v_class_len1(b.len()) - 10)).str(),
+		(-py2v_class_len1(x.len())).str(),
+		(math.divide_floored[int](py2v_class_len1(b.len()), 2).quot).str(),
+		('${py2v_format1(py2v_class_len1(b.len()), '', '>', '', false, 3, '', -1, '')}').str()].join(' '))
 }

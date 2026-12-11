@@ -70,10 +70,7 @@ fn main() {
 	} else {
 		'False'
 	}).str())
-	println((if first(names(2)) == none { 'True' } else { 'False' }).str() + ' ' + (if first([]) == none {
-		'True'
-	} else {
-		'False'
-	}).str())
+	println([(if first(names(2)) == none { 'True' } else { 'False' }).str(),
+		(if first([]) == none { 'True' } else { 'False' }).str()].join(' '))
 	println(pair('ab').len)
 }

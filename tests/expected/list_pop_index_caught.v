@@ -158,7 +158,7 @@ fn py2v_entry1() ! {
 	println(take_py(mut [1, 2, 3], -3)!)
 	println(take_py(mut nothing, 0)!)
 	mut no_words := []string{}
-	println((top_py(mut no_words)!).str() + ' ' + (top_py(mut ['x', 'y'])!).str())
+	println([(top_py(mut no_words)!).str(), (top_py(mut ['x', 'y'])!).str()].join(' '))
 }
 
 fn main() {

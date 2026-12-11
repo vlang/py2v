@@ -39,12 +39,6 @@ fn py2v_unsupported_list_identity1() {
 
 fn main() {
 	shown([1, 2])
-	println((keyed([1, 2])).str() + ' ' + (sliced([1, 2, 3])).str() + ' ' + (keyword([
-		1,
-		2,
-	])).str() + ' ' + (unstated([1, 2])).str() + ' ' + (if generator([1, 2]) {
-		'True'
-	} else {
-		'False'
-	}).str())
+	println([(keyed([1, 2])).str(), (sliced([1, 2, 3])).str(), (keyword([1, 2])).str(),
+		(unstated([1, 2])).str(), (if generator([1, 2]) { 'True' } else { 'False' }).str()].join(' '))
 }

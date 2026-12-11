@@ -13,9 +13,6 @@ fn check(x Any, y Any, z Any) bool {
 }
 
 fn main() {
-	println((if check(dyn(2), 5, 6) { 'True' } else { 'False' }).str() + ' ' + (if check(dyn(2), 5, 5) {
-		'True'
-	} else {
-		'False'
-	}).str())
+	println([(if check(dyn(2), 5, 6) { 'True' } else { 'False' }).str(),
+		(if check(dyn(2), 5, 5) { 'True' } else { 'False' }).str()].join(' '))
 }

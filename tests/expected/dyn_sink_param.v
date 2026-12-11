@@ -45,15 +45,12 @@ fn remaining(weights []Any, capacity int, index int) int {
 }
 
 fn main() {
-	println((first_even([pyrt.box(4), pyrt.box('x')].map(Any(it)))).str() + ' ' + (first_even([
-		pyrt.box(7),
-		pyrt.box('y'),
-	].map(Any(it)))).str())
-	println((greet(['a', 'bob'].map(Any(it)))).str() + ' ' + (greet([pyrt.box(1), pyrt.box('x')].map(Any(it)))).str())
+	println([(first_even([pyrt.box(4), pyrt.box('x')].map(Any(it)))).str(),
+		(first_even([pyrt.box(7), pyrt.box('y')].map(Any(it)))).str()].join(' '))
+	println([(greet(['a', 'bob'].map(Any(it)))).str(),
+		(greet([pyrt.box(1), pyrt.box('x')].map(Any(it)))).str()].join(' '))
 	println(flag_text([true, false]))
-	println((remaining([2, 4].map(Any(it)), 10, 0)).str() + ' ' + (remaining([
-		pyrt.box(3),
-		pyrt.box('x'),
-	].map(Any(it)), 9, 0)).str())
+	println([(remaining([2, 4].map(Any(it)), 10, 0)).str(),
+		(remaining([pyrt.box(3), pyrt.box('x')].map(Any(it)), 9, 0)).str()].join(' '))
 	println((if is_even(10) { 'True' } else { 'False' }).str() + ' ' + (shout('native')).str() + ' ' + (describe(1 > 2)).str())
 }

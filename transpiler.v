@@ -11069,6 +11069,11 @@ pub fn (mut t VTranspiler) visit_binop(node BinOp) string {
 	if op in ['+', '-', '*', '/'] {
 		t.note_any_operator(*node.left, *node.right, left, right)
 	}
+	if node.op is Add && node.right !is Constant && t.may_change_state(node.left)
+		&& t.infer_expr_type(node) == 'string' {
+		// V may compute the text of the right operand first; list items keep Python's order
+		return "[${left}, ${right}].join('')"
+	}
 	return '${paren_left(left, prec)} ${op} ${paren_right(right, prec)}'
 }
 

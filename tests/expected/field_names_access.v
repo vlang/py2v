@@ -269,13 +269,12 @@ fn main() {
 	c := py2v_new_child()
 	mut d := py2v_new_child()
 	d.n = 5
-	println((c.name).str() + ' ' + (c.n).str() + ' ' + (c.m).str() + ' ' + (if c.same(d) {
-		'True'
-	} else {
-		'False'
-	}).str() + ' ' + (if c.same(py2v_new_child()) { 'True' } else { 'False' }).str())
+	println([(c.name).str(), (c.n).str(), (c.m).str(),
+		(if c.same(d) { 'True' } else { 'False' }).str(),
+		(if c.same(py2v_new_child()) { 'True' } else { 'False' }).str()].join(' '))
 	d.m = 11
-	println((c.m).str() + ' ' + (if (typeof(c.name).name != '') { 'True' } else { 'False' }).str() + ' ' + (d.m).str())
+	println([(c.m).str(), (if (typeof(c.name).name != '') { 'True' } else { 'False' }).str(),
+		(d.m).str()].join(' '))
 	mut head := py2v_new_node(1)
 	head.next = py2v_new_node(2)
 	if head.next != none {

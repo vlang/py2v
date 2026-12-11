@@ -40,9 +40,8 @@ fn main() {
 	} else {
 		'False'
 	}).str())
-	println((if py2v_new_cell(dyn(2)) == py2v_new_cell(5) { 'True' } else { 'False' }).str() + ' ' + (if [py2v_new_cell(dyn(2))] == [py2v_new_cell(5)] {
-		'True'
-	} else {
-		'False'
-	}).str())
+	println([
+		(if py2v_new_cell(dyn(2)) == py2v_new_cell(5) { 'True' } else { 'False' }).str(),
+		(if [py2v_new_cell(dyn(2))] == [py2v_new_cell(5)] { 'True' } else { 'False' }).str(),
+	].join(' '))
 }

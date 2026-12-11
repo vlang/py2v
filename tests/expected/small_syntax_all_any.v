@@ -47,28 +47,13 @@ fn main() {
 	} else {
 		'False'
 	}).str())
-	println((if some_text(['', '']) { 'True' } else { 'False' }).str() + ' ' + (if some_text(['',
-		'x']) {
-		'True'
-	} else {
-		'False'
-	}).str())
-	println((if all_flags([true, true]) { 'True' } else { 'False' }).str() + ' ' + (if all_flags([
-		true,
-		false,
-	]) {
-		'True'
-	} else {
-		'False'
-	}).str() + ' ' + (if all_flags([]) { 'True' } else { 'False' }).str())
-	println((if rows_filled([[1], [2, 3]]) { 'True' } else { 'False' }).str() + ' ' + (if rows_filled([
-		[1],
-		[],
-	]) {
-		'True'
-	} else {
-		'False'
-	}).str())
+	println([(if some_text(['', '']) { 'True' } else { 'False' }).str(),
+		(if some_text(['', 'x']) { 'True' } else { 'False' }).str()].join(' '))
+	println([(if all_flags([true, true]) { 'True' } else { 'False' }).str(),
+		(if all_flags([true, false]) { 'True' } else { 'False' }).str(),
+		(if all_flags([]) { 'True' } else { 'False' }).str()].join(' '))
+	println([(if rows_filled([[1], [2, 3]]) { 'True' } else { 'False' }).str(),
+		(if rows_filled([[1], []]) { 'True' } else { 'False' }).str()].join(' '))
 	println((if nums.map(it > 0).all(it) { 'True' } else { 'False' }).str() + ' ' + (if nums.map(it > 2).any(it) {
 		'True'
 	} else {

@@ -5,11 +5,8 @@ import pyrt.argparse
 import pyrt
 
 fn cmd_list_py(args argparse.Namespace) !int {
-	println(('list').str() + ' ' + (int(args.get_int('limit')!)).str() + ' ' + (if args.get_bool('verbose')! {
-		'True'
-	} else {
-		'False'
-	}).str())
+	println([('list').str(), (int(args.get_int('limit')!)).str(),
+		(if args.get_bool('verbose')! { 'True' } else { 'False' }).str()].join(' '))
 	if pyrt.truth(args.require('name')!) {
 		println(('name').str() + ' ' + (pyrt.str(args.require('name')!)).str())
 	}
@@ -18,7 +15,7 @@ fn cmd_list_py(args argparse.Namespace) !int {
 
 fn cmd_add_py(args argparse.Namespace) !int {
 	total := int(args.get_int('limit')!) + 1
-	println(('add').str() + ' ' + (args.get_str('item')!).str() + ' ' + total.str())
+	println([('add').str(), (args.get_str('item')!).str(), total.str()].join(' '))
 	return 0
 }
 

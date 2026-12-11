@@ -66,5 +66,5 @@ fn py2v_integer_mul1(a int, b int, site string, operation string) int {
 
 fn main() {
 	println('${after_loop(1)} ${from_branches(2)} ${from_branches(0)} ${from_branches(-1)}')
-	println((collected(['b', 'abc'])).str() + ' ' + (only_inside(5)).str() + ' ' + (only_inside(1)).str())
+	println([(collected(['b', 'abc'])).str(), (only_inside(5)).str(), (only_inside(1)).str()].join(' '))
 }

@@ -22,9 +22,10 @@ fn main_func_py() ! {
 	add_run_py(commands)!
 	add_nested_py(commands)!
 	args := parser.parse_args(['run', 'Ada'])!
-	println((pyrt.str(args.require('command')!)).str() + ' ' + (args.get_str('name')!).str())
+	println([(pyrt.str(args.require('command')!)).str(), (args.get_str('name')!).str()].join(' '))
 	nested := parser.parse_args(['group', 'leaf', '--count', '3'])!
-	println((pyrt.str(nested.require('command')!)).str() + ' ' + (pyrt.str(nested.require('child')!)).str() + ' ' + (int(nested.get_int('count')!)).str())
+	println([(pyrt.str(nested.require('command')!)).str(), (pyrt.str(nested.require('child')!)).str(),
+		(int(nested.get_int('count')!)).str()].join(' '))
 	defaults := parser.parse_args(['group', 'leaf'])!
 	println(int(defaults.get_int('count')!))
 }

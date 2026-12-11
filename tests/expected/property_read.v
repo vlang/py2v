@@ -48,7 +48,7 @@ pub fn py2v_new_square(n int) Square {
 }
 
 fn describe(r Rect) string {
-	return r.label() + '=' + (r.area()).str()
+	return [r.label() + '=', (r.area()).str()].join('')
 }
 
 // py2v_format1 formats x as Python's format(x, spec) does, from the spec fields
@@ -261,15 +261,13 @@ fn py2v_int_tuple_text1[T](values T) string {
 fn main() {
 	r := py2v_new_rect(2, 5)
 	s := py2v_new_square(3)
-	println((r.area()).str() + ' ' + (r.area() + 1).str() + ' ' + ('${r.label()}: ${py2v_format1(r.area(), '', '>', '', false, 4, '', -1, '')}').str() + ' ' + (describe(r)).str())
-	println(([r.area(), s.area()]).str() + ' ' + (if r.bigger(py2v_new_rect(3, 3)) {
-		'True'
-	} else {
-		'False'
-	}).str() + ' ' + (if s.area() == 9 { 'True' } else { 'False' }).str() + ' ' + (arrays.max([
-		r.area(),
-		s.area(),
-	]) or { panic('!') }).str() + ' ' + (s.label()).str())
+	println([(r.area()).str(), (r.area() + 1).str(),
+		('${r.label()}: ${py2v_format1(r.area(), '', '>', '', false, 4, '', -1, '')}').str(),
+		(describe(r)).str()].join(' '))
+	println([([r.area(), s.area()]).str(),
+		(if r.bigger(py2v_new_rect(3, 3)) { 'True' } else { 'False' }).str(),
+		(if s.area() == 9 { 'True' } else { 'False' }).str(),
+		(arrays.max([r.area(), s.area()]) or { panic('!') }).str(), (s.label()).str()].join(' '))
 	t := [r.area(), s.area()]
 	d := {
 		'r': r.area()

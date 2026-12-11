@@ -140,6 +140,9 @@ fn main() {
 		'False'
 	}).str())
 	println(py2v_range_array1(0, py2v_range_bound1(values.len), 1).map((py2v_integer_power1(values[it], it, 'comp_target_enumerate.py:21')).str()).join('-'))
-	println((py2v_range_array1(0, py2v_range_bound1(values.len), 1).map(py2v_integer_power1(values[it], it, 'comp_target_enumerate.py:22')).clone()).str() + ' ' + (py2v_int_tuple_text1(py2v_range_array1(0, py2v_range_bound1(values.len), 1).map(py2v_integer_mul1(values[it], it, 'comp_target_enumerate.py:22', 'multiplication')))).str())
+	println([
+		(py2v_range_array1(0, py2v_range_bound1(values.len), 1).map(py2v_integer_power1(values[it], it, 'comp_target_enumerate.py:22')).clone()).str(),
+		(py2v_int_tuple_text1(py2v_range_array1(0, py2v_range_bound1(values.len), 1).map(py2v_integer_mul1(values[it], it, 'comp_target_enumerate.py:22', 'multiplication')))).str(),
+	].join(' '))
 	println(i)
 }

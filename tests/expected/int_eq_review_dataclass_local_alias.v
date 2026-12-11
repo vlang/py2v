@@ -45,7 +45,7 @@ fn make_local() bool {
 }
 
 fn main() {
-	println((if same_zero_eq(ZeroEq{
+	println([(if same_zero_eq(ZeroEq{
 		value: 5
 	}, ZeroEq{
 		value: 5
@@ -53,5 +53,5 @@ fn main() {
 		'True'
 	} else {
 		'False'
-	}).str() + ' ' + (if make_local() { 'True' } else { 'False' }).str())
+	}).str(), (if make_local() { 'True' } else { 'False' }).str()].join(' '))
 }
