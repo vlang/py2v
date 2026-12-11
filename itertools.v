@@ -32,6 +32,32 @@ fn (mut t VTranspiler) visit_itertools_call(node Call) string {
 	return '${helper}(${args.join(', ')})'
 }
 
+// visit_itertools_for_iter evaluates a pool before a size expression that may have
+// effects. The C backend need not evaluate V call arguments in source order.
+fn (mut t VTranspiler) visit_itertools_for_iter(expr Expr, before map[string]string, mut buf []string) string {
+	if expr !is Call {
+		return t.visit_for_iter(expr, before)
+	}
+	call := expr as Call
+	if !call.api.starts_with('${itertools_api}permutations:') || call.args.len != 2 {
+		return t.visit_for_iter(expr, before)
+	}
+	inside := t.renamed_idents
+	t.renamed_idents = before
+	defer { t.renamed_idents = inside }
+	size := call.args[1]
+	if t.has_wide_args([size]) {
+		return t.refuse_wide('itertools size needs a signed integer')
+	}
+	if _ := literal_signed_integer(size) {
+		return t.visit_itertools_call(call)
+	}
+	helper := t.runtime_helper(call.api.all_after(itertools_api).all_before(':'))
+	pool := t.new_tmp('pool')
+	buf << '${pool} := ${t.itertools_pool(call.args[0])}'
+	return '${helper}(${pool}, ${t.visit_expr(size)})'
+}
+
 // itertools_pool is the V array of the items of one iterable argument.
 fn (mut t VTranspiler) itertools_pool(arg Expr) string {
 	code := t.visit_expr(arg)
@@ -107,12 +133,68 @@ fn (mut t VTranspiler) itertools_count_header(node For, target string, before ma
 fn itertools_helper_declaration(kind string, name string) string {
 	typ := name.split('_').map(it.capitalize()).join('')
 	code := match kind {
+		'permutations' { itertools_permutations.replace('{size_check}', itertools_size_check) }
 		'combinations' { itertools_combinations }
 		'product' { itertools_product }
 		else { panic('py2v has no itertools helper ${kind}') }
 	}
 	return code.replace('{name}', name).replace('{type}', typ)
 }
+
+const itertools_size_check = "\tif i64(r) > i64(9223372036854775807) / i64(sizeof(int)) {\n\t\tpanic('MemoryError')\n\t}\n"
+
+const itertools_permutations = r"struct {type}[T] {
+	pool []T
+	r    int
+mut:
+	indices []int
+	cycles  []int
+	started bool
+	done    bool
+}
+
+fn {name}[T](items []T, size ...int) {type}[T] {
+	r := if size.len > 0 { size[0] } else { items.len }
+	if r < 0 {
+		panic('ValueError: r must be non-negative')
+	}
+{size_check}	return {type}[T]{
+		pool:    items.clone()
+		r:       r
+		indices: []int{len: items.len, init: index}
+		cycles:  []int{len: r, init: items.len - index}
+		done:    r > items.len
+	}
+}
+
+fn (mut c {type}[T]) next() ?[]T {
+	if c.done {
+		return none
+	}
+	if c.started {
+		n := c.pool.len
+		mut i := c.r - 1
+		for i >= 0 {
+			c.cycles[i]--
+			if c.cycles[i] > 0 {
+				j := n - c.cycles[i]
+				c.indices[i], c.indices[j] = c.indices[j], c.indices[i]
+				break
+			}
+			first := c.indices[i]
+			c.indices.delete(i)
+			c.indices << first
+			c.cycles[i] = n - i
+			i--
+		}
+		if i < 0 {
+			c.done = true
+			return none
+		}
+	}
+	c.started = true
+	return c.indices[..c.r].map(c.pool[it])
+}"
 
 const itertools_combinations = r"struct {type}[T] {
 	pool []T

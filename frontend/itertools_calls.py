@@ -10,17 +10,25 @@ a `for` statement whose name nothing else assigns.
 """
 
 import ast
+import struct
+import sys
 
 import string_sites
 
-FUNCTIONS = ("combinations", "product", "count")
+FUNCTIONS = ("permutations", "combinations", "product", "count")
 API = "__py2v__.itertools_"
 _READERS = ("sum", "len", "min", "max", "list", "sorted")
 _SCALARS = ("int", "float", "str", "bool")
+_MAX_INDEX_COUNT = sys.maxsize // struct.calcsize("n")
 
 
 def _binding(node):
     return getattr(node, "_binding", None)
+
+
+def _builtin_call(node, name):
+    return (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+            and node.func.id == name and _binding(node.func) is None)
 
 
 def _literal(node):
@@ -39,7 +47,8 @@ def _natural(node):
     return value is not None and value >= 0
 
 
-def _combinations_later_mutates(pool, size):
+def _size_may_mutate_pool(pool, size):
+    """Whether an argument evaluated after the pool may change it before it is copied."""
     if isinstance(pool, (ast.List, ast.Tuple, ast.Constant)):
         return False
     return any(isinstance(n, (ast.Call, ast.Attribute, ast.Subscript, ast.NamedExpr))
@@ -69,7 +78,7 @@ def _shape(name, call):
         if len(call.args) > 2 or len(call.args) == 2 and _literal(call.args[1]) is None:
             return None
         return [], call.args
-    if len(call.args) != 2:
+    if len(call.args) != 2 and not (name == "permutations" and len(call.args) == 1):
         return None
     return call.args[:1], call.args[1:]
 
@@ -79,7 +88,14 @@ def _arity(name, call):
     if name == "product":
         repeat = _literal(call.keywords[0].value) if call.keywords else 1
         return None if repeat is None else repeat * len(call.args)
-    return _literal(call.args[1])
+    if len(call.args) == 2:
+        return _literal(call.args[1])
+    pool = call.args[0]
+    if isinstance(pool, ast.List) and not any(isinstance(e, ast.Starred) for e in pool.elts):
+        return len(pool.elts)
+    if isinstance(pool, ast.Constant) and isinstance(pool.value, str):
+        return len(pool.value)
+    return None
 
 
 def _product_later_mutates(call):
@@ -158,6 +174,12 @@ class _Calls:
                 return parent
         return None
 
+    def owner(self, node):
+        while node is not self.tree and not isinstance(
+                node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+            node = self.parents[id(node)]
+        return node
+
     def underscore_escapes(self, loop):
         if not isinstance(loop.target, ast.Name) or loop.target.id != "_":
             return False
@@ -172,7 +194,7 @@ class _Calls:
                    if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)
                    and _binding(n) == binding)
 
-    def items_only(self, load, arity):
+    def items_only(self, load, arity, name):
         """Whether this read of a loop name sees only the items of the tuple it holds."""
         parent = self.parents.get(id(load))
         if isinstance(parent, ast.Subscript):
@@ -187,6 +209,13 @@ class _Calls:
             return False
         func = parent.func
         if isinstance(func, ast.Name):
+            if name == "permutations" and _builtin_call(parent, "list"):
+                user = self.parents.get(id(parent))
+                # V cannot pass a clone expression as a mutable argument. Keep
+                # master when the callee could require a mutable argument.
+                if isinstance(user, ast.Call) and (
+                        not isinstance(user.func, ast.Name) or _binding(user.func) is not None):
+                    return False
             return (func.id in _READERS and _binding(func) is None
                     and (func.id not in ("min", "max") or arity is not None and arity > 0))
         return (isinstance(func, ast.Attribute) and func.attr == "join"
@@ -210,13 +239,13 @@ class _Calls:
                   for part in (loop.body if isinstance(loop, ast.For) else [self.parents[id(loop)]])
                   for node in ast.walk(part)}
         return (all(how in ("for", "comp_for") for _, _, how in sites)
-                and all(id(load) in inside and self.items_only(load, _arity(name, call))
+                and all(id(load) in inside and self.items_only(load, _arity(name, call), name)
                         for load in self.loads.get(binding, [])))
 
 
 def candidates(tree, table):
     """Set `_itertools` on each call that is translated if its arguments have the types
-    `confirm` asks for, and return whether there is one."""
+    `confirm` asks for, and return the binding analysis if there is one."""
     if table is None or any(scope.has_star_import for scope in table.scopes):
         return False
     calls = _Calls(tree, table)
@@ -234,23 +263,31 @@ def candidates(tree, table):
         shape = _shape(name, call) if loop else None
         if shape is None or not calls.target_fits(name, call, loop.target):
             continue
-        if name == "combinations" and (_combinations_later_mutates(call.args[0], call.args[1])
-                                        or not exits and _range_step_can_raise(call.args[0])):
+        pools, sizes = shape
+        if name == "permutations" and sizes:
+            # CPython converts r to Py_ssize_t and allocates an array of r Py_ssize_t
+            # counters, even when the pool is smaller.
+            size = _literal(sizes[0])
+            if size is not None and not -sys.maxsize - 1 <= size <= _MAX_INDEX_COUNT:
+                continue
+        if not exits and any(_range_step_can_raise(pool) for pool in pools):
             continue
-        if name == "product" and (_product_later_mutates(call) or not exits and any(
-                _range_step_can_raise(pool) for pool in call.args)):
+        if name == "product":
+            if _product_later_mutates(call):
+                continue
+        elif pools and sizes and _size_may_mutate_pool(pools[0], sizes[0]):
             continue
         if name == "count":
             if not isinstance(loop, ast.For) or calls.underscore_escapes(loop):
                 continue
-        elif not exits and not all(_natural(size) for size in shape[1]):
+        elif not exits and not all(_natural(size) for size in sizes):
             continue
         call._itertools = name
         found = True
-    return found
+    return calls if found else None
 
 
-def confirm(tree, facts):
+def confirm(tree, facts, calls):
     """Mark each candidate whose iterables hold one kind of scalar and whose counts are
     ints with `_api`, which names the function and that scalar; drop the others. Return
     whether one was dropped."""
@@ -270,14 +307,22 @@ def confirm(tree, facts):
             return "int"
         return "str" if kind == "str" else None
 
+    nodes = list(ast.walk(tree))
+    # In a scope with unsupported set iteration, a list() pool to permutations
+    # can already give master a compilable list-identity stop. Do not expose
+    # the set iteration by replacing that stop.
+    set_scopes = {calls.owner(n) for n in nodes if isinstance(n, (ast.For, ast.comprehension))
+                  and entry(n.iter).get("k") == "set"}
     dropped = False
-    for call in ast.walk(tree):
+    for call in nodes:
         name = getattr(call, "_itertools", "")
         if not name:
             continue
         pools, counts = _shape(name, call)
         kinds = {element(pool) for pool in pools}
-        if None in kinds or len(kinds) > 1 or any(entry(n).get("k") != "int" for n in counts):
+        if (None in kinds or len(kinds) > 1 or any(entry(n).get("k") != "int" for n in counts)
+                or name == "permutations" and _builtin_call(pools[0], "list")
+                and (calls.owner(call) in set_scopes or any(entry(arg).get("k") == "set" for arg in pools[0].args))):
             _drop(call)
             dropped = True
             continue

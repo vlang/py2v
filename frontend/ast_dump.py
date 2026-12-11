@@ -13742,7 +13742,7 @@ def _process_source(source: str, file_path: str, project: Optional[ProjectFacts]
     _detect_class_methods(tree, table)
     iterators = itertools_calls.candidates(tree, table)
     facts = _infer_types(tree, table, project)
-    while iterators and itertools_calls.confirm(tree, facts):
+    while iterators and itertools_calls.confirm(tree, facts, iterators):
         facts = _infer_types(tree, table, project)
     if _lower_colliding_accessors(tree, table, facts):
         table = _resolve_bindings(tree)
