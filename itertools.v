@@ -39,7 +39,10 @@ fn (mut t VTranspiler) visit_itertools_for_iter(expr Expr, before map[string]str
 		return t.visit_for_iter(expr, before)
 	}
 	call := expr as Call
-	if !call.api.starts_with('${itertools_api}permutations:') || call.args.len != 2 {
+	if call.args.len != 2
+		|| !call.api.starts_with(itertools_api)
+		|| call.api.all_after(itertools_api).all_before(':') !in ['permutations',
+			'combinations_with_replacement'] {
 		return t.visit_for_iter(expr, before)
 	}
 	inside := t.renamed_idents
@@ -134,7 +137,23 @@ fn itertools_helper_declaration(kind string, name string) string {
 	typ := name.split('_').map(it.capitalize()).join('')
 	code := match kind {
 		'permutations' { itertools_permutations.replace('{size_check}', itertools_size_check) }
-		'combinations' { itertools_combinations }
+		'combinations', 'combinations_with_replacement' {
+			replacement := kind == 'combinations_with_replacement'
+			itertools_combinations.replace_each([
+				'{negative}',
+				if replacement { 'r cannot be negative' } else { 'r must be non-negative' },
+				'{size_check}',
+				if replacement { itertools_size_check } else { '' },
+				'{init}',
+				if replacement { '' } else { ', init: index' },
+				'{empty}',
+				if replacement { 'items.len == 0 && r > 0' } else { 'r > items.len' },
+				'{limit}',
+				if replacement { 'n - 1' } else { 'i + n - r' },
+				'{advance}',
+				if replacement { 'c.indices[i]' } else { 'c.indices[j - 1] + 1' },
+			])
+		}
 		'product' { itertools_product }
 		else { panic('py2v has no itertools helper ${kind}') }
 	}
@@ -206,12 +225,12 @@ mut:
 
 fn {name}[T](items []T, r int) {type}[T] {
 	if r < 0 {
-		panic('ValueError: r must be non-negative')
+		panic('ValueError: {negative}')
 	}
-	return {type}[T]{
+{size_check}	return {type}[T]{
 		pool:    items.clone()
-		indices: []int{len: r, init: index}
-		done:    r > items.len
+		indices: []int{len: r{init}}
+		done:    {empty}
 	}
 }
 
@@ -222,7 +241,7 @@ fn (mut c {type}[T]) next() ?[]T {
 	if c.started {
 		n, r := c.pool.len, c.indices.len
 		mut i := r - 1
-		for i >= 0 && c.indices[i] == i + n - r {
+		for i >= 0 && c.indices[i] == {limit} {
 			i--
 		}
 		if i < 0 {
@@ -231,7 +250,7 @@ fn (mut c {type}[T]) next() ?[]T {
 		}
 		c.indices[i]++
 		for j in i + 1 .. r {
-			c.indices[j] = c.indices[j - 1] + 1
+			c.indices[j] = {advance}
 		}
 	}
 	c.started = true

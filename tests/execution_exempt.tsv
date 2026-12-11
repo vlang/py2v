@@ -96,6 +96,11 @@ itertools_basic	does-not-compile	unknown function: py2v_unsupported_list_identit
 itertools_combinations_mutation	differs	line 1: CPython [1 2], V [V panic: py2v_unsupported_list_identity: list aliases cannot be preserved]
 itertools_combinations_refusals	does-not-compile	unknown function: py2v_unsupported_list_identity_module1
 itertools_combinations_try_refusals	does-not-compile	unknown function: combinations
+itertools_combinations_with_replacement_mutation	differs	master stops at py2v_unsupported_list_identity when the size argument mutates the pool
+itertools_combinations_with_replacement_refusals	does-not-compile	unknown function: py2v_unsupported_list_identity_module1
+itertools_combinations_with_replacement_set_pool	does-not-compile	unknown function: py2v_unsupported_list_identity_module1
+itertools_combinations_with_replacement_try_refusals	does-not-compile	unknown function: combinations_with_replacement
+itertools_combinations_with_replacement_underscore	does-not-compile	unknown function: combinations_with_replacement; underscore is read after the loop
 itertools_count_refusals	does-not-compile	unknown function: count
 itertools_count_underscore	does-not-compile	unknown function: count
 itertools_module_stubs	does-not-compile	for in: cannot index `int literal`
