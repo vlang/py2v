@@ -178,6 +178,8 @@ pub mut:
 	condition_walrus_names []string
 	// module_consts names the module-level values that functions read.
 	module_consts []string
+	// attribute_names lists every name the file may use as an attribute (field_spellings).
+	attribute_names []string
 	// rebound_functions maps a module function value to its first implementation.
 	rebound_functions map[string]string
 }

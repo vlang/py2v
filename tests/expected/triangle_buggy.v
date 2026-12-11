@@ -7,12 +7,12 @@ import pyrt
 
 pub struct TriangleType {
 pub mut:
-	EQUILATERAL int
-	ISOSCELES   int
-	RIGHT       int
-	ACUTE       int
-	OBTUSE      int
-	ILLEGAL     int
+	equilateral int
+	isosceles   int
+	right       int
+	acute       int
+	obtuse      int
+	illegal     int
 }
 
 fn classify_triangle_correct(a int, b int, c int) TriangleType {

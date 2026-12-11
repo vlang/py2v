@@ -2447,12 +2447,13 @@ fn literal_attr_name(arg string) ?string {
 }
 
 // Handle getattr(obj, name) / getattr(obj, name, default)
-fn visit_getattr(args []string) (string, bool) {
+fn visit_getattr(args []string, field_names map[string]string) (string, bool) {
 	if args.len >= 2 {
-		attr := literal_attr_name(args[1]) or {
+		name := literal_attr_name(args[1]) or {
 			// A call to a function that does not exist: the gap shows at type checking.
 			return 'py2v_unsupported_getattr_by_computed_name(${args.join(', ')})', true
 		}
+		attr := field_names[name] or { name }
 		if args.len >= 3 {
 			return '${as_receiver(args[0])}.${attr} or { ${args[2]} }', true
 		}
@@ -2462,22 +2463,24 @@ fn visit_getattr(args []string) (string, bool) {
 }
 
 // Handle setattr(obj, name, value)
-fn visit_setattr(args []string) (string, bool) {
+fn visit_setattr(args []string, field_names map[string]string) (string, bool) {
 	if args.len >= 3 {
-		attr := literal_attr_name(args[1]) or {
+		name := literal_attr_name(args[1]) or {
 			return 'py2v_unsupported_setattr_by_computed_name(${args.join(', ')})', true
 		}
+		attr := field_names[name] or { name }
 		return '${as_receiver(args[0])}.${attr} = ${args[2]}', true
 	}
 	return '', false
 }
 
 // Handle hasattr(obj, name)
-fn visit_hasattr(args []string) (string, bool) {
+fn visit_hasattr(args []string, field_names map[string]string) (string, bool) {
 	if args.len >= 2 {
-		attr := literal_attr_name(args[1]) or {
+		name := literal_attr_name(args[1]) or {
 			return 'py2v_unsupported_hasattr_by_computed_name(${args.join(', ')})', true
 		}
+		attr := field_names[name] or { name }
 		// V structs always have their fields; use compile-time check approximation
 		return '(typeof(${as_receiver(args[0])}.${attr}).name != "")', true
 	}
@@ -3037,15 +3040,15 @@ fn dispatch_builtin_impl(mut t VTranspiler, fname string, node Call, args []stri
 			return DispatchResult{code, handled, ''}
 		}
 		'getattr' {
-			code, handled := visit_getattr(args)
+			code, handled := visit_getattr(args, t.field_names)
 			return DispatchResult{code, handled, ''}
 		}
 		'setattr' {
-			code, handled := visit_setattr(args)
+			code, handled := visit_setattr(args, t.field_names)
 			return DispatchResult{code, handled, ''}
 		}
 		'hasattr' {
-			code, handled := visit_hasattr(args)
+			code, handled := visit_hasattr(args, t.field_names)
 			return DispatchResult{code, handled, ''}
 		}
 		'isinstance' {

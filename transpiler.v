@@ -92,6 +92,8 @@ mut:
 	// Class metadata
 	class_attr_symbols  map[string]map[string]string
 	class_field_escapes map[string]map[string]string
+	// field_names gives the V name of each attribute name V rejects (field_spellings).
+	field_names         map[string]string
 	class_field_types   map[string]map[string][2]string // Python field to [emitted name, type]
 	// the bool_text of each field declared a container of bools, by class
 	class_field_bools   map[string]map[string]string
@@ -533,6 +535,12 @@ pub fn (t VTranspiler) emitted_fn_name(name string) string {
 // functions, in the order V requires them.
 pub fn (mut t VTranspiler) visit_module(node Module) string {
 	t.source_words = node.source_words
+	// a package's modules share one table: an attribute may belong to another module's class
+	t.field_names = if t.emit_pub {
+		t.registry.field_names.clone()
+	} else {
+		field_spellings(node.attribute_names)
+	}
 	t.prepare_local_class_names(node.body)
 	t.prepare_init_constructors(node)
 	mut bindings := map[string]int{}
@@ -5429,7 +5437,7 @@ pub fn (mut t VTranspiler) visit_class_def(node ClassDef) string {
 		if decl in python_dunder_class_attrs {
 			continue
 		}
-		mut escaped := escape_leading_underscore(decl)
+		mut escaped := t.field_ident(decl)
 		if escaped != decl && escaped in method_names {
 			escaped += '_'
 		}
@@ -5517,6 +5525,18 @@ pub fn (mut t VTranspiler) visit_class_def(node ClassDef) string {
 			base_name := (base as Name).id
 			if base_name.len > 0 {
 				base_names << base_name
+			}
+		}
+	}
+	// An embedded V base keeps a separate copy of a field redeclared in a subclass.
+	// Python's inherited methods read the subclass's field. Refuse a renamed field
+	// shadow instead of silently returning the old base value.
+	for base_name in base_names {
+		base_fields := t.known_classes[base_name] or { []string{} }
+		for decl, _ in node.declarations {
+			if decl.contains_any('ABCDEFGHIJKLMNOPQRSTUVWXYZ') && t.field_ident(decl) in base_fields {
+				_ = t.unsupported_site('inherited_renamed_field',
+					'field ${decl} shadows an inherited field under V embedding', '')
 			}
 		}
 	}
@@ -14136,7 +14156,7 @@ pub fn (mut t VTranspiler) visit_attribute(node Attribute) string {
 	mut field_escaped := false
 	// Field names in this table are already escaped. Encoding them again can
 	// change reserved-prefix names and point at a nonexistent field.
-	if t.current_class_name != '' {
+	if t.current_class_name != '' && attr !in t.field_names {
 		if escapes := t.class_field_escapes[t.current_class_name] {
 			if v_attr := escapes[attr] {
 				attr = v_attr
@@ -14165,8 +14185,36 @@ pub fn (mut t VTranspiler) visit_attribute(node Attribute) string {
 	if handled {
 		return result
 	}
+	if v_attr := t.member_name(node) {
+		return '${value}.${v_attr}'
+	}
 
 	return '${value}.${attr}'
+}
+
+// field_ident is the V name of the field or method Python calls `name`.
+fn (t &VTranspiler) field_ident(name string) string {
+	return t.field_names[name] or { escape_leading_underscore(name) }
+}
+
+// member_name is the V name of the field or method `node` reaches when V rejects its
+// Python name, none for a member of a module, of the runtime library or of a class
+// itself, which keeps its name.
+fn (t &VTranspiler) member_name(node Attribute) ?string {
+	v_attr := t.field_names[node.attr] or { return none }
+	mut root := *node.value
+	for root is Attribute {
+		root = *root.value
+	}
+	if root is Name {
+		id := root.id
+		local := t.is_bound_in_scope(id) || id in t.local_idents
+		if t.is_known_module_receiver(id) || id == 'pyrt' || (!local && (id in t.module_class_names
+			|| id in t.known_classes || id in t.local_class_names)) {
+			return none
+		}
+	}
+	return v_attr
 }
 
 // visit_receiver emits the object an attribute is read from, through Python's AttributeError if it may be None.
@@ -18180,7 +18228,7 @@ fn (mut t VTranspiler) ctor_struct_literal(emitted_ctor string, class_name strin
 	for kw in node.keywords {
 		if arg := kw.arg {
 			if arg.len > 0 {
-				field_vals[arg] = t.visit_expr(kw.value)
+				field_vals[t.field_names[arg] or { arg }] = t.visit_expr(kw.value)
 			}
 		}
 	}

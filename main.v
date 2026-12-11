@@ -626,11 +626,7 @@ fn translate_package(python_cmd string, ast_dump string, package_dir string, out
 				continue
 			}
 			for cls in collect_classes(mod) {
-				mut v_fields := []string{}
-				for f in cls.fields {
-					v_fields << escape_leading_underscore(f)
-				}
-				registry.class_fields_by_path['${alias}.${cls.name}'] = v_fields
+				registry.class_fields_by_path['${alias}.${cls.name}'] = cls.fields
 				registry.class_bases_by_path['${alias}.${cls.name}'] = cls.bases
 			}
 		}
@@ -641,6 +637,17 @@ fn translate_package(python_cmd string, ast_dump string, package_dir string, out
 		}
 	}
 
+	// fields keep their Python names above until every module's attribute names are known
+	mut attribute_names := []string{}
+	for _, mod in parsed {
+		attribute_names << mod.attribute_names
+	}
+	registry.field_names = field_spellings(attribute_names)
+	for path, fields in registry.class_fields_by_path.clone() {
+		registry.class_fields_by_path[path] = fields.map(registry.field_names[it] or {
+			escape_leading_underscore(it)
+		})
+	}
 	register_init_constructors(parsed, mut registry)
 	register_defaulted_functions(parsed, mut registry)
 	dupes := registry.collisions()

@@ -33,6 +33,8 @@ pub mut:
 	output_root string
 	// class_fields_by_path maps `module.Class` to its ordered field list.
 	class_fields_by_path map[string][]string
+	// field_names is every module's VTranspiler.field_names, from all their attribute names.
+	field_names map[string]string
 	// Written initializers and factory names, keyed by defining Python path.
 	init_constructors map[string]InitConstructor
 	// Explicit module-level import bindings, for constructor re-exports.

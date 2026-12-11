@@ -16,8 +16,8 @@ fn (self Packet) str() string {
 
 pub struct Register {
 pub mut:
-	PACKET &Packet
-	VALUE  int
+	packet_2 &Packet
+	value_2  int
 }
 
 fn py2v_float_text1[T](value T) string {
