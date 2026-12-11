@@ -76,10 +76,10 @@ fn main() {
 	fs := [1.5, 2.0]
 	gs := [2.0, 0.5, 3.0]
 	println(py2v_float_text1(py2v_float_sum1(arrays.group(fs, gs).map(f * math.pow(g, 2)), 0.0, true)))
-	println(arrays.group(gs, fs).map(f / math.pow(g, 2)))
+	println(arrays.group(gs, fs).map(py2v_true_div1(f, math.pow(g, 2))))
 	zeros := [0.0]
 	ones := [1.0]
-	println(arrays.group(ones, zeros).map(a / b))
+	println(arrays.group(ones, zeros).map(py2v_true_div1(a, b)))
 	println((fn () [][]Any {
 		mut r := [][]Any{}
 		for i, v in zeros { r << [Any(i), v] }

@@ -61,6 +61,9 @@ exception_group_else_finally	differs	line 2: CPython [no group], V [cleanup]
 exception_group_nested	differs	line 1: CPython [caught value], V [V panic: ExceptionGroup: mixed]
 exception_union_init	needs-dependency	Requires a package context for the relative .exceptions import.
 fib_with_argparse	needs-dependency	Imports argparse_dataclass, which the suite does not install.
+float_division_zero_literal	does-not-compile	unknown function: py2v_unsupported_zero_division
+float_division_zero_signed_literal	does-not-compile	unknown function: py2v_unsupported_zero_division
+float_division_zero_uncaught	differs	line 2: CPython [Traceback (most recent call last):], V [V panic: division by zero]
 format_dotted	does-not-compile	type `P_struct` has no field named `name`
 functools_decorators	does-not-compile	unknown function: func
 generator	does-not-compile	expected 1 argument, but got 0

@@ -121,6 +121,7 @@ equations.v	8
 exception_int_base_error_text.v	1
 exception_lowering.v	1
 external_dynamic.v	4
+float_division_zero_signed_literal.v	1
 frozenset_annotations.v	10
 functools_decorators.v	1
 generator_value_context.v	1

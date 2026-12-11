@@ -123,12 +123,12 @@ fn electric_power_py(voltage f64, current f64, power f64) !Result {
 	} else if voltage == 0 {
 		return Result{
 			name:  'voltage'
-			value: power / current
+			value: py2v_true_div1(power, current)
 		}
 	} else if current == 0 {
 		return Result{
 			name:  'current'
-			value: power / voltage
+			value: py2v_true_div1(power, voltage)
 		}
 	} else if power == 0 {
 		return Result{
@@ -356,6 +356,13 @@ fn py2v_float_text1[T](value T) string {
 	} $else {
 		return value.str()
 	}
+}
+
+fn py2v_true_div1(a f64, b f64) f64 {
+	if b == 0 {
+		panic('division by zero')
+	}
+	return a / b
 }
 
 @[noreturn]

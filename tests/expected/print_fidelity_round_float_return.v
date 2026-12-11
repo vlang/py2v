@@ -4,11 +4,11 @@ import math
 import strconv
 
 fn molarity_to_normality(nfactor int, moles f64, volume f64) int {
-	return int(math.round_to_even(f64(f64(moles / volume) * nfactor)))
+	return int(math.round_to_even(f64(f64(py2v_true_div1(moles, volume)) * nfactor)))
 }
 
 fn moles_to_pressure(volume f64, moles f64, temperature f64) int {
-	return int(math.round_to_even(f64(f64(moles * 0.0821 * temperature / volume))))
+	return int(math.round_to_even(f64(f64(py2v_true_div1(moles * 0.0821 * temperature, volume)))))
 }
 
 fn nearest(x f64) int {
@@ -21,6 +21,13 @@ fn as_int(x f64) int {
 
 fn plain(x f64) int {
 	return int(math.round_to_even(f64(x)))
+}
+
+fn py2v_true_div1(a f64, b f64) f64 {
+	if b == 0 {
+		panic('division by zero')
+	}
+	return a / b
 }
 
 @[noreturn]
