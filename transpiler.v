@@ -5168,6 +5168,11 @@ pub fn (mut t VTranspiler) visit_class_def(node ClassDef) string {
 		t.class_text_methods['${emitted_name}.${method}'] = node.body.any(it is FunctionDef
 			&& it.name == method)
 	}
+	// Methods emitted later in this class must already know its text/format hooks.
+	t.class_text_methods['${emitted_name}.__format__'] = node.body.any(it is FunctionDef
+		&& it.name == '__format__')
+	t.class_text_methods['${emitted_name}.str'] = node.repr_text
+		|| node.body.any(it is FunctionDef && it.name == '__str__')
 	for key, typ in t.func_return_types.clone() {
 		// a method a base declares gives its result here too, unless it is defined again
 		name := key.all_after('.')
@@ -5328,6 +5333,8 @@ pub fn (mut t VTranspiler) visit_class_def(node ClassDef) string {
 	if text := t.class_text_method(node, emitted_name, equality_fields) {
 		methods << text
 	}
+	// the V method `str()` that gives Python's text of an instance
+	t.class_text_methods['${emitted_name}.str'] = methods.any(it.contains(') str() string {'))
 	mut result := struct_def + equality
 	if methods.len > 0 {
 		result += '\n\n' + methods.join('\n\n')
@@ -15025,14 +15032,22 @@ fn (mut t VTranspiler) fmtval_segment(node FormattedValue) string {
 		|| (node.conversion in [int(`r`), int(`a`)] && !repr_is_text(t.infer_expr_type(node.value))) {
 		t.text_losses++
 	}
+	held := t.infer_expr_type(node.value)
+	cls := held.trim_left('?&')
+	// !a is ascii(repr), not str; an explicit __format__ also owns empty-spec f-strings.
+	// Preserve the old emission instead of substituting .str() for either operation.
+	preserve_format := t.is_ref_class_type(held) && (node.conversion == int(`a`)
+		|| (node.conversion == -1 && t.class_text_methods['${cls}.__format__']))
 	if node.format_spec == none {
-		if text := t.optional_text(node.value, expr, node.conversion == int(`r`)) {
-			expr = text
-		} else if text := t.native_scalar_text(node.value, expr) {
-			expr = text
-		} else if node.conversion != int(`a`) || node.value.loc.bool_text != 'list_str' {
-			// ascii() escapes what a str shows beyond ASCII
-			expr = t.bool_container_text(node.value, expr) or { expr }
+		if !preserve_format {
+			if text := t.optional_text(node.value, expr, node.conversion == int(`r`)) {
+				expr = text
+			} else if text := t.native_scalar_text(node.value, expr) {
+				expr = text
+			} else if node.conversion != int(`a`) || node.value.loc.bool_text != 'list_str' {
+				// ascii() escapes what a str shows beyond ASCII
+				expr = t.bool_container_text(node.value, expr) or { expr }
+			}
 		}
 	} else {
 		expr = t.formatted(node.value, expr)

@@ -126,6 +126,8 @@ optional_fields_owner_assigned	does-not-compile	cannot access fields of an Optio
 optional_fields_owner_listed	does-not-compile	cannot access fields of an Option, handle the error with `or {...}` or propagate it with `?`. Deliberate: the program puts a Stack in a list, which V would copy, so the file stays as on master.
 optional_fields_owner_passed_twice	does-not-compile	cannot access fields of an Option, handle the error with `or {...}` or propagate it with `?`. Deliberate: the program passes one Stack for two parameters, one of which V would copy, so the file stays as on master.
 optional_fields_owner_returned	does-not-compile	cannot access fields of an Option, handle the error with `or {...}` or propagate it with `?`. Deliberate: the program returns its Stack parameter, which V would copy, so the file stays as on master.
+optional_fields_reference_text_lost_repr	does-not-compile	unknown function: py2v_unsupported_class_repr_conversion
+optional_fields_reference_text_refused	does-not-compile	unknown function: py2v_unsupported_optional_default_object_text. Deliberate: CPython shows an object of a class with no __repr__ by its address, and the __repr__ of the second class asks for a conversion py2v loses, so the text is refused where V would print a struct dump.
 optional_format_spec	does-not-compile	py2v_unsupported_optional_format_spec: Python formats the value an Optional holds
 optional_percent_none	differs	line 1: CPython [TypeError: format argument: %d requires a real number, not NoneType], V [py2v unsupported: %d on None requires TypeError]
 optional_sequence_frozenset	does-not-compile	unknown function: py2v_unsupported_optional_sequence_text

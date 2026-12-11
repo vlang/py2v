@@ -812,11 +812,69 @@ fn (mut t VTranspiler) display_type(elts []Expr) string {
 	return if held { typ } else { '' }
 }
 
+// reference_container_text uses __repr__, not __str__, for a homogeneous sequence
+// of references with a declared Python repr. Other containers keep their previous path.
+fn (mut t VTranspiler) reference_container_text(expr Expr, code string) ?string {
+	mut items := []Expr{}
+	mut shape := ''
+	match expr {
+		List {
+			items = expr.elts.clone()
+			shape = 'list'
+		}
+		Tuple {
+			items = expr.elts.clone()
+			shape = 'tuple'
+		}
+		Name {
+			typ := t.optional_display_emitted_type(expr)
+			if typ.starts_with('[]') {
+				cls := typ[2..].trim_left('?&')
+				if cls in t.lost_reprs && t.is_ref_class_type(cls) {
+					return t.unsupported_site('class_repr_conversion',
+						'__repr__ loses a requested conversion or format in a list', '')
+				}
+				if !typ[2..].starts_with('?') && t.is_ref_class_type(cls)
+					&& t.class_text_methods['${cls}.__repr__']
+					&& t.func_return_types['${cls}.__repr__'] == 'string' {
+					return "'[' + ${as_receiver(code)}.map(it.py2v_dunder_repr()).join(', ') + ']'"
+				}
+			}
+			return none
+		}
+		else { return none }
+	}
+	if items.len == 0 { return none }
+	first := t.optional_display_emitted_type(items[0])
+	cls := first.trim_left('?&')
+	if cls in t.lost_reprs && t.is_ref_class_type(first) {
+		return t.unsupported_site('class_repr_conversion',
+			'__repr__ loses a requested conversion or format in a sequence', '')
+	}
+	if first.starts_with('?') || !t.is_ref_class_type(first)
+		|| !t.class_text_methods['${cls}.__repr__']
+		|| t.func_return_types['${cls}.__repr__'] != 'string'
+		|| !items.all(t.optional_display_emitted_type(it).trim_left('?&') == cls) {
+		return none
+	}
+	content := "${as_receiver(code)}.map(it.py2v_dunder_repr()).join(', ')"
+	return if shape == 'list' {
+		"'[' + ${content} + ']'"
+	} else if items.len == 1 {
+		"'(' + ${content} + ',)'"
+	} else {
+		"'(' + ${content} + ')'"
+	}
+}
+
 // optional_text gives the text Python shows for a value py2v emits as an Optional, or as a
 // list, tuple or dict that holds one: `None`, or what the value itself shows. V prints its
 // own `Option(...)` form. It is none for any other value, which is shown as before.
 fn (mut t VTranspiler) optional_text(expr Expr, code string, quoted bool) ?string {
 	mut typ := t.optional_type(expr)
+	if typ == '' {
+		if text := t.reference_container_text(expr, code) { return text }
+	}
 	// A Python 'or' on an Optional object is lowered to IfExp. The result is
 	// a plain object, but still needs Python's text (not V's struct dump).
 	if typ == '' && expr is IfExp {
@@ -825,6 +883,23 @@ fn (mut t VTranspiler) optional_text(expr Expr, code string, quoted bool) ?strin
 		if maybe.starts_with('?') && maybe.trim_left('?&') == otherwise.trim_left('&') {
 			typ = maybe
 		}
+	}
+	mut held := if typ == '' { t.infer_expr_type(expr) } else { '' }
+	if typ == '' && expr is Name && expr.id == 'self'
+		&& t.is_ref_class_type(t.current_class_name) {
+		held = '&' + t.current_class_name
+	}
+	if !held.starts_with('?') && t.is_ref_class_type(held) {
+		// an object of a class V holds by reference, which V shows with a `&` or as a struct dump
+		cls := held.trim_left('&')
+		if cls in t.lost_reprs {
+			return t.unsupported_site('class_repr_conversion', '__repr__ formats a value without the conversion or format spec it asks for',
+				'')
+		}
+		if !quoted && t.class_text_methods['${cls}.str'] {
+			return '${as_receiver(code)}.str()'
+		}
+		typ = held
 	}
 	if typ == '' {
 		// a set or a tuple V holds as a runtime value or as V values of its own (`(?int, ?int)`)
@@ -902,6 +977,37 @@ fn (mut t VTranspiler) formatted(expr Expr, code string) string {
 // width or a flag, so any other conversion is left as before.
 fn (mut t VTranspiler) percent_text(expr Expr, code string, spec string) string {
 	conv := spec.trim_left('-+ #.0123456789')
+	// Apply %r width and precision to the Python repr, not the V pointer.
+	// Plain widths, left alignment, and decimal precision are exact and rune-aware.
+	if conv#[..1] == 'r' && conv.len < spec.len {
+		mut prefix := spec[..spec.len - conv.len]
+		left_align := prefix.starts_with('-')
+		if left_align {
+			prefix = prefix[1..]
+		}
+		parts := prefix.split('.')
+		mut valid := parts.len <= 2
+		for part in parts {
+			valid = valid && part.bytes().all(it >= `0` && it <= `9`)
+		}
+		cls := t.infer_expr_type(expr).trim_left('?&')
+		if valid && t.is_ref_class_type(t.infer_expr_type(expr))
+			&& t.class_text_methods['${cls}.__repr__']
+			&& t.func_return_types['${cls}.__repr__'] == 'string' {
+			mut value := t.optional_text(expr, code, true) or { code }
+			if parts.len == 2 {
+				value = '${as_receiver(value)}.limit(${parts[1].int()})'
+			}
+			if parts[0].int() > 0 {
+				value = if left_align {
+					'${as_receiver(value)}.rfill(` `, ${parts[0].int()})'
+				} else {
+					'${as_receiver(value)}.lfill(` `, ${parts[0].int()})'
+				}
+			}
+			return value
+		}
+	}
 	if conv == spec && conv#[..1] in ['d', 'i'] {
 		opt := t.optional_type(expr)
 		if opt in ['?int', '?i64'] {
