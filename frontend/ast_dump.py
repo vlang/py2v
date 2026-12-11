@@ -3108,6 +3108,7 @@ def _comprehension_to_dict(comp: ast.comprehension, mutable_vars: Set[str],
         "iter": _node_to_dict(comp.iter, mutable_vars, redefined, ctx),
         "ifs": [_node_to_dict(i, mutable_vars, redefined, ctx) for i in comp.ifs],
         "is_async": bool(comp.is_async),
+        "nested_scope": " ".join(sorted(getattr(comp, "_nested_scope", ()))),
     }
 
 
@@ -11709,6 +11710,107 @@ def _lower_local_dict_methods(tree: ast.Module, table: Optional[symbols.SymbolTa
         fn.body = body
 
 
+def _mark_nested_comprehensions(tree: ast.Module, table: Optional[symbols.SymbolTable],
+                                facts: Optional[infer.TypeFacts]) -> None:
+    """Mark accesses that cross a comprehension scope, using resolved binding IDs."""
+    if table is None:
+        return
+    kinds = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
+    stack = []
+    affected = {}
+    users = {}
+    # A call returning a literal cannot observe an argument's representation.
+    ignored = set()
+    for stmt in tree.body:
+        if (isinstance(stmt, ast.FunctionDef) and len(stmt.body) == 1
+                and isinstance(stmt.body[0], ast.Return) and not stmt.decorator_list
+                and len(stmt.args.posonlyargs + stmt.args.args) == 1
+                and not stmt.args.kwonlyargs and stmt.args.vararg is None and stmt.args.kwarg is None):
+            result = stmt.body[0].value
+            bound = table.binding(0, stmt.name)
+            if (bound is not None and len(bound.sites) == 1
+                    and (isinstance(result, ast.Constant) or isinstance(result, (ast.List, ast.Tuple))
+                         and all(isinstance(item, ast.Constant) for item in result.elts))):
+                ignored.add(bound.id)
+
+    def mark(gen, flag):
+        if not hasattr(gen, "_nested_scope"):
+            gen._nested_scope = set()
+        gen._nested_scope.add(flag)
+
+    def visit(node, parent=None):
+        if isinstance(node, kinds):
+            users[node] = parent
+            first, *rest = node.generators
+            # Python evaluates the first iterable in the enclosing scope.
+            visit(first.iter, node)
+            targets = {n._binding for gen in node.generators for n in ast.walk(gen.target)
+                       if isinstance(n, ast.Name) and getattr(n, "_binding", None) is not None}
+            stack.append((node, targets, "filter"))
+            for index, gen in enumerate(node.generators):
+                if index:
+                    stack[-1] = (node, targets, "iterable")
+                    visit(gen.iter, node)
+                stack[-1] = (node, targets, "filter")
+                for test in gen.ifs:
+                    visit(test, node)
+            stack[-1] = (node, targets, "element")
+            for part in ([node.key, node.value] if isinstance(node, ast.DictComp) else [node.elt]):
+                if part is not None:
+                    visit(part, node)
+            stack.pop()
+            if hasattr(first, "_nested_scope"):
+                affected[node] = parent
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+            binding = getattr(node, "_binding", None)
+            for index, (outer, targets, part) in enumerate(stack[:-1]):
+                if binding in targets:
+                    mark(outer.generators[0], part)
+                    for inner, _, _ in stack[index + 1:]:
+                        mark(inner.generators[0], "capture")
+                    break
+        else:
+            for child in ast.iter_child_nodes(node):
+                visit(child, node)
+
+    visit(tree)
+
+    def item_kind(node):
+        typ = getattr(node, "_type", None)
+        return facts.types[typ]["k"] if facts is not None and typ is not None else ""
+
+    def size_only(node):
+        parent = users[node]
+        while isinstance(parent, ast.ListComp) and parent.elt is node:
+            node, parent = parent, users[parent]
+        return (isinstance(parent, ast.Call) and isinstance(parent.func, ast.Name)
+                and parent.func.id == "len" and getattr(parent.func, "_binding", None) is None
+                and parent.args == [node] and not parent.keywords)
+
+    for node, parent in affected.items():
+        callee = (parent.func if isinstance(parent, ast.Call) and isinstance(parent.func, ast.Name)
+                  and parent.args == [node] and not parent.keywords else None)
+        binding = getattr(callee, "_binding", None)
+        builtin = callee.id if callee is not None and binding is None else ""
+        join = (isinstance(parent, ast.Call) and isinstance(parent.func, ast.Attribute)
+                and parent.func.attr == "join" and item_kind(parent.func.value) == "str"
+                and parent.args == [node] and not parent.keywords)
+        membership = (isinstance(parent, ast.Compare) and parent.comparators == [node]
+                      and isinstance(parent.ops[0], (ast.In, ast.NotIn)))
+        if (any(isinstance(n, (ast.NamedExpr, ast.Lambda, ast.Await, ast.Starred)) for n in ast.walk(node))
+                or isinstance(node, ast.ListComp) and isinstance(node.elt, ast.Tuple)
+                and not size_only(node)
+                or isinstance(node, ast.SetComp) and (item_kind(node.elt) not in ("str", "int", "bool")
+                or builtin not in ("len", "sorted", "all", "any", "sum", "min", "max")
+                and not membership and binding not in ignored)
+                or isinstance(node, ast.GeneratorExp) and not join
+                and builtin not in ("all", "any", "sum", "min", "max", "list", "tuple")
+                and binding not in ignored):
+            mark(node.generators[0], "refuse")
+        elif isinstance(node, ast.GeneratorExp) and binding in ignored:
+            mark(node.generators[0], "unused")
+
+
 def _loop_comprehensions(tree: ast.Module, facts: Optional[infer.TypeFacts]) -> None:
     """A comprehension the backend's `.filter(...).map(...)` form cannot say becomes the
     loop a V programmer writes: one that unpacks its items (`for k, v in d.items()`) or has
@@ -13020,6 +13122,7 @@ def _process_source(source: str, file_path: str, project: Optional[ProjectFacts]
                 if isinstance(node, ast.Name) and getattr(node, "_binding", None) in renamed:
                     node.id = renamed[node._binding]
             _plan_error_propagation(tree, table, standalone=project is None, facts=facts)
+            _mark_nested_comprehensions(tree, table, facts)
             _drop_type_checking_blocks(tree, table)
             list_refs.lower(tree, references, _runtime_call)
             break
