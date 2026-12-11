@@ -1721,7 +1721,48 @@ def _lower_named_dunder_operations(tree, facts):
                         args=args, keywords=[])
         return ast.copy_location(call, node)
 
+    def methods(cls):
+        return {n.name for n in cls.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+
+    def overrides(name, method):
+        # V runs an inherited method on the base, which calls the base's methods and reads
+        # its fields where Python uses those a subclass defines again
+        cls = classes.get(name)
+        if cls is None or method in methods(cls) or not defines(name, method):
+            return False
+        chain = []
+        while cls is not None and cls not in chain:
+            chain.append(cls)
+            if not cls.bases:
+                break
+            if len(cls.bases) != 1 or cls.keywords or not isinstance(cls.bases[0], ast.Name):
+                return True
+            cls = classes.get(cls.bases[0].id)
+            if cls is None and chain[-1].bases[0].id != "object":
+                return True
+        owner = next((i for i, c in enumerate(chain) if method in methods(c)), None)
+        if owner is None:
+            return True
+        names = [methods(c) | set(_extract_class_declarations(c)) for c in chain]
+        above = set().union(*names[owner:])
+        return any((own - {"__init__"}) & above for own in names[:owner])
+
     class Lower(ast.NodeTransformer):
+        def visit_Call(self, node):
+            self.generic_visit(node)
+            # `len(x)` calls the class's `__len__`; V would read a method value `x.len`
+            if (isinstance(node.func, ast.Name) and node.func.id == "len"
+                    and getattr(node.func, "_binding", None) is None
+                    and len(node.args) == 1 and not node.keywords
+                    and not isinstance(node.args[0], ast.Starred)):
+                typ = getattr(node.args[0], "_assumed", getattr(node.args[0], "_type", None))
+                if typ is not None and not overrides(facts.types[typ].get("name"), "__len__"):
+                    call = call_hook(node, node.args[0], "__len__", [])
+                    if call is not node:
+                        call._stdlib_operation = "__py2v__.class_len"
+                    return call
+            return node
+
         def visit_UnaryOp(self, node):
             self.generic_visit(node)
             method = {ast.USub: "__neg__", ast.UAdd: "__pos__",
