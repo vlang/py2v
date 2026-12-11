@@ -20,7 +20,7 @@ fn bump() {
 
 fn show() {
 	println('${colors[0]} ${bounds[0]} ${levels[levels.len - 1]} ${firsts} ${seconds} ${grid} ${lates}')
-	println('${flags} ${quoted} ${rates} ${odds} ${py2v_float_text1(share)} ${py2v_float_text1(inverse_rate)} ${doubled} ${dashes}')
+	println('${py2v_container_text1(flags)} ${quoted} ${rates} ${odds} ${py2v_float_text1(share)} ${py2v_float_text1(inverse_rate)} ${doubled} ${dashes}')
 }
 
 fn py2v_distinct1[T](a []T) []T {
@@ -71,6 +71,30 @@ fn py2v_integer_power1(a int, b int, site string) int {
 		}
 	}
 	return result
+}
+
+fn py2v_container_text1[T](value T) string {
+	$if T is bool {
+		return if value { 'True' } else { 'False' }
+	} $else $if T is int || T is i64 || T is u64 {
+		return value.str()
+	} $else $if T is string {
+		return py2v_quoted_text1(value)
+	} $else $if T is $array {
+		mut items := []string{cap: value.len}
+		for item in value {
+			items << py2v_container_text1(item)
+		}
+		return '[' + items.join(', ') + ']'
+	} $else $if T is $map {
+		mut items := []string{cap: value.len}
+		for key, item in value {
+			items << py2v_container_text1(key) + ': ' + py2v_container_text1(item)
+		}
+		return '{' + items.join(', ') + '}'
+	} $else {
+		$compile_error('py2v_unsupported_container_text: Python text of a list or dict needs bool, int or str items')
+	}
 }
 
 fn py2v_float_text1[T](value T) string {

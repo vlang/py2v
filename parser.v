@@ -196,6 +196,7 @@ fn parse_location(m map[string]json2.Any) Location {
 		end_lineno:     m['end_lineno'] or { json2.Any(0) }.int()
 		end_col_offset: m['end_col_offset'] or { json2.Any(0) }.int()
 		text_shape:     m['text_shape'] or { json2.Any('') }.str()
+		bool_text:      m['bool_text'] or { json2.Any('') }.str()
 	}
 }
 

@@ -255,6 +255,13 @@ fn visit_print(mut t VTranspiler, node Call, args []string) (string, bool) {
 			parts << bool_to_python_str(arg_str)
 			continue
 		}
+		// the runtime's generic box takes such a display as a list of the values it compares
+		if t.leads_with_comparison(arg) {
+			if text := t.bool_container_text(arg, arg_str) {
+				parts << text
+				continue
+			}
+		}
 		if inferred in ['[]bool', 'map[string]bool'] {
 			t.add_using('pyrt')
 			parts << 'pyrt.str(pyrt.box(${arg_str}))'
@@ -314,6 +321,12 @@ fn visit_print(mut t VTranspiler, node Call, args []string) (string, bool) {
 			continue
 		}
 
+		if arg !is Starred {
+			if text := t.bool_container_text(arg, arg_str) {
+				parts << text
+				continue
+			}
+		}
 		// Keep other expressions for the final print expression below.
 		parts << arg_str
 	}
@@ -517,6 +530,9 @@ fn visit_str(mut t VTranspiler, node Call, args []string) (string, bool) {
 	if arg.ends_with('.sorted()') && is_sorted_set_call(node.args[0]) {
 		return "'\${" + arg + "}'", true
 	}
+	if text := t.bool_container_text(node.args[0], arg) {
+		return text, true
+	}
 	if arg.len > 0 && is_simple_identifier(arg) {
 		return '${arg}.str()', true
 	}
@@ -578,6 +594,44 @@ fn (mut t VTranspiler) native_scalar_text(expr Expr, code string) ?string {
 		return t.sequence_text(expr, typ, code, false)
 	}
 	return none
+}
+
+// bool_container_text gives Python's text of a list or dict that holds bools, which V's own text
+// shows as `true` and `false`, by the type the file declares; none for any other value.
+fn (mut t VTranspiler) bool_container_text(expr Expr, code string) ?string {
+	shape := expr.loc.bool_text
+	if shape == '' {
+		return none
+	}
+	// a value V holds as a runtime value has the runtime's own text
+	typ := t.infer_expr_type(expr)
+	words := typ.split_any('[]&?')
+	if 'Any' in words || words.any(it.starts_with('pyrt.')) {
+		return none
+	}
+	// in a generic call V types a display whose first item compares two values as a list of
+	// those values (`[a > b]` as `[]int`), so the display's own type is given
+	if expr is List && (!typ.starts_with('[]')
+		|| words.any(it !in ['', 'map', 'bool', 'int', 'string'])) {
+		return none
+	}
+	if shape == 'list_str' {
+		t.add_using('pyrt')
+		t.runtime_helper('quoted_text')
+	}
+	given := if expr is List { '[${typ}]' } else { '' }
+	return '${t.runtime_helper('container_text')}${given}(${code})'
+}
+
+// leads_with_comparison tells whether `expr` is a list display that V, in a generic call, types
+// by the values its first item compares (`[a > b]` as `[]int`), or a display of such a display.
+fn (mut t VTranspiler) leads_with_comparison(expr Expr) bool {
+	first := if expr is List { expr.elts[0] or { return false } } else { return false }
+	if first is Compare {
+		return first.ops.len == 1 && first.ops[0] !is In && first.ops[0] !is NotIn
+			&& t.infer_expr_type(first.left) != 'bool'
+	}
+	return t.leads_with_comparison(first)
 }
 
 // sequence_text shows a value V holds as an array, of V type `typ`, as Python shows the one the
@@ -836,7 +890,9 @@ fn (mut t VTranspiler) percent_text(expr Expr, code string, spec string) string 
 		}
 	}
 	if conv#[..1] in ['s', 'r'] {
-		return t.optional_text(expr, code, conv.starts_with('r')) or { code }
+		return t.optional_text(expr, code, conv.starts_with('r')) or {
+			t.bool_container_text(expr, code) or { code }
+		}
 	}
 	return code
 }

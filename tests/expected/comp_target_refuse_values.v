@@ -37,13 +37,37 @@ fn py2v_integer_power1(a int, b int, site string) int {
 	return result
 }
 
+fn py2v_container_text1[T](value T) string {
+	$if T is bool {
+		return if value { 'True' } else { 'False' }
+	} $else $if T is int || T is i64 || T is u64 {
+		return value.str()
+	} $else $if T is string {
+		return py2v_quoted_text1(value)
+	} $else $if T is $array {
+		mut items := []string{cap: value.len}
+		for item in value {
+			items << py2v_container_text1(item)
+		}
+		return '[' + items.join(', ') + ']'
+	} $else $if T is $map {
+		mut items := []string{cap: value.len}
+		for key, item in value {
+			items << py2v_container_text1(key) + ': ' + py2v_container_text1(item)
+		}
+		return '{' + items.join(', ') + '}'
+	} $else {
+		$compile_error('py2v_unsupported_container_text: Python text of a list or dict needs bool, int or str items')
+	}
+}
+
 fn main() {
 	xs := [3, 1, 4]
-	println((fn () [][]Any {
+	println(py2v_container_text1((fn () [][]Any {
 		mut r := [][]Any{}
 		for i, v in xs { r << [Any(i), v] }
 		return r
-	}()).map(py2v_integer_power1(x, i, 'comp_target_refuse_values.py:4') > 1))
+	}()).map(py2v_integer_power1(x, i, 'comp_target_refuse_values.py:4') > 1)))
 	println((fn () [][]Any {
 		mut r := [][]Any{}
 		for i, v in xs { r << [Any(i), v] }
