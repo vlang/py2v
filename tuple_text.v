@@ -10,14 +10,16 @@ fn (mut t VTranspiler) scalar_tuple_text(expr Expr, code string, shape string) ?
 		&& code.starts_with('(fn () [][]Any {') {
 		return none
 	}
+	if shape == 'tuple_empty' {
+		return '${t.runtime_helper('int_tuple_text')}(${code})'
+	}
 	item := shape.all_after('tuple_')
 	if item == 'float' {
 		t.add_using('strconv')
 		t.runtime_helper('float_text')
 	}
 	if item in ['str', 'result'] || shape.starts_with('dict_') {
-		t.add_using('strings')
-		t.runtime_helper('tuple_quoted_text')
+		t.request_tuple_quoted_text()
 	}
 	if item != 'result' {
 		t.runtime_helper('${item}_tuple_text')
@@ -71,8 +73,7 @@ fn (mut t VTranspiler) tuple_format_call(node Call) string {
 					t.add_using('strconv')
 					text << '${t.runtime_helper('float_text')}(${item})'
 				} else if piece == '%r' {
-					t.add_using('strings')
-					text << '${t.runtime_helper('tuple_quoted_text')}(${item})'
+					text << '${t.request_tuple_quoted_text()}(${item})'
 				} else {
 					text << item
 				}
@@ -155,14 +156,45 @@ fn (mut t VTranspiler) tuple_container_declaration(kind string, name string) str
 }"
 }
 
-fn tuple_quoted_text_declaration(name string) string {
-	// Reuse the runtime's Unicode data at transpiler build time.
-	source := $embed_file('pyrt/format.v').to_string()
-	ranges := source.all_after('const nonprintable_ranges = [').all_before('\n]').replace('\n\t',
-		'\n\t\t')
+fn (mut t VTranspiler) request_tuple_quoted_text() string {
+	t.add_using('strings')
+	t.runtime_helper('tuple_unicode_escape')
+	return t.runtime_helper('tuple_quoted_text')
+}
+
+fn (mut t VTranspiler) tuple_ascii_text(code string) string {
+	t.add_using('strings')
+	t.runtime_helper('tuple_unicode_escape')
+	return '${t.runtime_helper('tuple_ascii_text')}(${code})'
+}
+
+fn tuple_unicode_escape_declaration(name string) string {
+	return 'fn ${name}(ch rune) string {\n' + r"
+	if ch < 256 { return '\\x${u32(ch):02x}' }
+	if ch < 65536 { return '\\u${u32(ch):04x}' }
+	return '\\U${u32(ch):08x}'
+}"
+}
+
+fn (mut t VTranspiler) tuple_ascii_text_declaration(name string) string {
+	escape := t.runtime_helper_name('tuple_unicode_escape')
+	return "fn ${name}(value string) string {
+	mut text := strings.new_builder(value.len)
+	for ch in value.runes() {
+		if ch < 128 { text.write_rune(ch) } else { text.write_string(${escape}(ch)) }
+	}
+	return text.str()
+}"
+}
+
+fn (mut t VTranspiler) tuple_quoted_text_declaration(name string) string {
+	source := $embed_file('tuple_nonprintable_ranges.txt').to_string()
+	ranges := source.all_after('\n').trim_space().replace('\n', '\n\t\t')
+	escape := t.runtime_helper_name('tuple_unicode_escape')
 	return 'fn ${name}(value string) string {\n' + r"
 	// vfmt off
-	ranges := [RANGES
+	ranges := [
+		RANGES
 	]!
 	// vfmt on
 	quote := if value.contains(u8(39).ascii_str()) && !value.contains(u8(34).ascii_str()) {
@@ -196,17 +228,13 @@ fn tuple_quoted_text_declaration(name string) string {
 				}
 				if low == ranges.len / 2 || int(ch) < ranges[2 * low] {
 					text.write_rune(ch)
-				} else if ch < 256 {
-					text.write_string('\\x${u32(ch):02x}')
-				} else if ch < 65536 {
-					text.write_string('\\u${u32(ch):04x}')
 				} else {
-					text.write_string('\\U${u32(ch):08x}')
+					text.write_string(ESCAPE(ch))
 				}
 			}
 		}
 	}
 	text.write_u8(quote)
 	return text.str()
-}".replace('RANGES', ranges)
+}".replace_each(['RANGES', ranges, 'ESCAPE', escape])
 }

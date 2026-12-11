@@ -293,7 +293,6 @@ review_w_unicode_key_case.v	3
 runtime_block_locals.v	4
 runtime_class_annotations.v	3
 runtime_field_types.v	4
-tuple_scalar_container_text.v	2
 runtime_process_and_hashes.v	5
 scheduling_refusal.v	2
 shadow_rebind.v	6
@@ -343,6 +342,7 @@ truth_storage_default.v	1
 try_comprehension.v	18
 try_comprehension_unproven.v	4
 try_except_runtime.v	12
+tuple_scalar_container_text.v	2
 typing_abc_annotations.v	1
 typing_constructs.v	1
 unresolved_qualified_call.v	5
