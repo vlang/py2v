@@ -207,6 +207,7 @@ list_box_mutate_only.v	5
 list_box_range_refusal.v	5
 list_box_source.v	7
 list_box_widening.v	6
+list_concat_fresh.v	12
 list_container_alias.v	3
 list_copy_boundary.v	2
 list_delete_alias.v	1

@@ -215,6 +215,32 @@ class AnalysisContext:
         return {b.name for b in self.table.bindings
                 if b.scope == scope_id and b.is_param and b.rebound}
 
+    def list_items(self, lists: List[ast.AST]) -> str:
+        """The annotation of the items of `lists` where all are lists of one exactly known item
+        type, by the values (`_assumed`) and by the declarations (`_represented`) alike, else "".
+        V then holds every part in one array type: no literal part takes another type from the
+        part beside it."""
+        if self.facts is None or not lists:
+            return ""
+        # a comprehension inside another reads both loops' names as V's `it`, computing wrongly
+        loops = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
+        if any(isinstance(inner, loops) and inner is not outer for node in lists
+               for outer in ast.walk(node) if isinstance(outer, loops) for inner in ast.walk(outer)):
+            return ""
+        types, found = self.facts.types, set()
+        for node in lists:
+            if getattr(node, "_ref_items", False):
+                node = node.value
+            # a shared list's slice, a runtime call, is a list of the shared list's type
+            if getattr(node, "_api", "") in ("__py2v__.list_ref_slice", "__py2v__.list_ref_slice_step"):
+                node = node.args[0]
+            for layer in ("_assumed", "_represented"):
+                type_id = getattr(node, layer, None)
+                if type_id is None or types[type_id]["k"] != "list":
+                    return ""
+                found.add(types[type_id]["elem"])
+        return (_shown_item(types, found.pop()) or "") if len(found) == 1 else ""
+
     @staticmethod
     def empty() -> "AnalysisContext":
         """Return a fresh context with no annotations."""
@@ -3225,6 +3251,11 @@ def _node_to_dict(node: ast.AST, mutable_vars: Set[str],
         result["left"] = _node_to_dict(node.left, mutable_vars, redefined, ctx)
         result["op"] = {"node_type": type(node.op).__name__}
         result["right"] = _node_to_dict(node.right, mutable_vars, redefined, ctx)
+        # `[] + xs` has the items of xs: an empty display adds none and has no item type
+        lists = [part for part in (node.left, node.right)
+                 if not (isinstance(part, ast.List) and not part.elts)]
+        if isinstance(node.op, ast.Add) and (items := ctx.list_items(lists)):
+            result["list_items"] = items
 
     elif isinstance(node, ast.UnaryOp):
         result["op"] = {"node_type": type(node.op).__name__}
@@ -4012,6 +4043,21 @@ def _mark_math_members(tree: ast.Module, table: Optional[symbols.SymbolTable]) -
             member = members.get(getattr(node, "_binding", None))
             if member:
                 node._math_member = member
+
+
+def _shown_item(types: List[Dict[str, Any]], type_id: int) -> Optional[str]:
+    """The annotation of an inferred type known all through, which V shows as Python does: no
+    union, None or unknown part, and no tuple, set or bytes, which V shows as a list. No object
+    either: V copies one by value into a new array, where Python's new list keeps the reference."""
+    entry = types[type_id]
+    kind = entry["k"]
+    if kind == "list":
+        elem = _shown_item(types, entry["elem"])
+        return f"list[{elem}]" if elem else None
+    if kind == "dict":
+        key, value = _shown_item(types, entry["key"]), _shown_item(types, entry["value"])
+        return f"dict[{key}, {value}]" if key and value else None
+    return kind if kind in ("int", "float", "str", "bool") else None
 
 
 def _annotation_for_type(types: List[Dict[str, Any]], type_id: int) -> Optional[str]:

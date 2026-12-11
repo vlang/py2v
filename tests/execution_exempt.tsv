@@ -105,6 +105,8 @@ itertools_product_try_refusals	does-not-compile	unknown function: product
 keyerror_review_args_index	does-not-compile	unknown function: py2v_unsupported_keyerror_args
 list_call_refusal	differs	line 1: CPython [[1, 2]], V [V panic: py2v_unsupported_list_identity: list aliases cannot be preserved]
 list_comprehension_refusal	differs	line 1: CPython [[1, 2, 3]], V [V panic: py2v_unsupported_list_identity: list aliases cannot be preserved]
+list_concat_nested_comprehension	does-not-compile	mismatched types `[]int` and `[]int`
+list_concat_objects	does-not-compile	mismatched types `[]C_struct` and `[]C_struct`
 list_enumerate_refusal	differs	line 1: CPython [[1, 2, 3] [1, 2, 3]], V [V panic: py2v_unsupported_list_identity: list aliases cannot be preserved]
 list_identity_refusal	differs	line 1: CPython [[1, 2, 3]], V [V panic: py2v_unsupported_list_identity: list aliases cannot be preserved]
 list_iteration_aug_refusal	differs	line 1: CPython [[1, 2, 3]], V [V panic: py2v_unsupported_list_identity: list aliases cannot be preserved]

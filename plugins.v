@@ -3072,7 +3072,10 @@ fn dispatch_builtin_impl(mut t VTranspiler, fname string, node Call, args []stri
 			// of unknown type is passed through as before.
 			if node.args.len == 1 && node.keywords.len == 0 {
 				arg := node.args[0]
-				mut arg_type := t.infer_expr_type(arg)
+				// a concatenation built as a new array is not taken for a list here, as before its
+				// type was inferred: it keeps the refusal below
+				proven := t.takes_proven_concat(arg)
+				mut arg_type := if proven { '' } else { t.infer_expr_type(arg) }
 				if arg_type == '' {
 					arg_type = get_v_annotation(arg)
 				}
@@ -3085,7 +3088,9 @@ fn dispatch_builtin_impl(mut t VTranspiler, fname string, node Call, args []stri
 				if arg_type.starts_with('[]') || arg is List || arg is Tuple || arg is ListComp {
 					return DispatchResult{'${t.runtime_helper('distinct')}(${args[0]})', true, ''}
 				}
-				if arg is BinOp && arg.op is Add && args[0].starts_with('arrays.append(') {
+				items := args[0].all_after('[').all_before('](')
+				if proven || (arg is BinOp && arg.op is Add && args[0].starts_with('arrays.')
+					&& items in ['int', 'i64', 'f64', 'string', 'bool', 'u8']) {
 					return DispatchResult{t.unsupported_site('set_concat_order',
 						'set constructed from concatenated lists needs a proven order-independent use', ''), true, ''}
 				}

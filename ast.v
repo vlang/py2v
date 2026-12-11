@@ -244,6 +244,9 @@ pub mut:
 	right        &Expr
 	loc          Location
 	v_annotation ?string
+	// list_items annotates the items of both operands where the frontend proved them lists of
+	// one exactly known item type
+	list_items string
 }
 
 pub struct UnaryOp {

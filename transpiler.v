@@ -10781,7 +10781,7 @@ pub fn (mut t VTranspiler) visit_binop(node BinOp) string {
 			}
 		}
 	}
-	if node.op !is Mod && node.left !is List && node.right !is List {
+	if node.op !is Mod && node.left !is List && node.right !is List && node.list_items == '' {
 		if code := t.native_integer_binary(get_op_type(node.op), *node.left, *node.right, left,
 			right, node.loc, false) {
 			return code
@@ -10925,6 +10925,13 @@ pub fn (mut t VTranspiler) visit_binop(node BinOp) string {
 
 	// Handle list concatenation - V uses << operator
 	if node.op is Add {
+		// Proven lists of one item type
+		if t.takes_proven_concat(node) {
+			return t.concatenation(t.concat_type(node)[2..], [*node.left, *node.right], [
+				left,
+				right,
+			])
+		}
 		mut la := get_expr_annotation(node.left)
 		mut ra := get_expr_annotation(node.right)
 		if !la.starts_with('[]') {
@@ -10941,9 +10948,11 @@ pub fn (mut t VTranspiler) visit_binop(node BinOp) string {
 			ra = la
 		}
 		if la.starts_with('[]') && ra.starts_with('[]') {
-			if la == ra && la in ['[]int', '[]i64', '[]f64', '[]string', '[]bool', '[]u8'] {
-				t.add_using('arrays')
-				return 'arrays.append(${left}, ${right})'
+			// V's checker loses the type it infers for a generic call used inside a larger
+			// expression (`(a + b)[1:]` shown beside another value), so it is given
+			if la == ra && (la in ['[]int', '[]i64', '[]f64', '[]string', '[]bool', '[]u8']
+				|| (t.part_runs_code(*node.left) && t.part_runs_code(*node.right))) {
+				return t.concatenation(la[2..], [*node.left, *node.right], [left, right])
 			}
 			// An immediately called function concatenates; the operands are its
 			// arguments, since either may be any expression
@@ -11041,6 +11050,90 @@ pub fn (mut t VTranspiler) visit_binop(node BinOp) string {
 		t.note_any_operator(*node.left, *node.right, left, right)
 	}
 	return '${paren_left(left, prec)} ${op} ${paren_right(right, prec)}'
+}
+
+// concat_type is the V array type of a proven concatenation, by its operands where V's type
+// of one is known, else by the item type the frontend proved; for another expression, its
+// array type or ''.
+fn (mut t VTranspiler) concat_type(expr Expr) string {
+	if expr is BinOp && expr.list_items != '' {
+		for operand in [*expr.left, *expr.right] {
+			typ := t.concat_type(operand)
+			if typ != '' {
+				return typ
+			}
+		}
+		return '[]' + t.map_type(expr.list_items)
+	}
+	// infer_expr_type gives a slice the item type of what it slices
+	if expr is Subscript && expr.slice is Slice {
+		return t.concat_type(expr.value)
+	}
+	// a display takes the array type it is given; infer_expr_type guesses one by its first item
+	if expr is List {
+		return ''
+	}
+	annotation := get_v_annotation(expr)
+	typ := if annotation.starts_with('[]') { annotation } else { t.infer_expr_type(expr) }
+	return if typ.starts_with('[]') { typ } else { '' }
+}
+
+// concatenation is a new array of item type `items` holding the items of the arrays `parts`,
+// emitted for the expressions `operands`, in order. V evaluates an array literal, `.map` or
+// `.repeat` passed to a function before the arguments in front of it but the items of one
+// literal in order, so parts of which two run code are the items of one literal.
+fn (mut t VTranspiler) concatenation(items string, operands []Expr, parts []string) string {
+	t.add_using('arrays')
+	mut running := 0
+	for operand in operands {
+		if t.part_runs_code(operand) {
+			running++
+		}
+	}
+	if parts.len == 2 && running < 2 {
+		return 'arrays.append[${items}](${parts[0]}, ${parts[1]})'
+	}
+	return 'arrays.flatten[${items}]([${parts.join(', ')}])'
+}
+
+// part_runs_code tells whether evaluating a part of a concatenation can run code. A display
+// of values that run none runs none, and neither does a slice of such a value by such bounds,
+// since a Python slice never raises.
+fn (mut t VTranspiler) part_runs_code(e Expr) bool {
+	if e is List {
+		for item in e.elts {
+			if item is Starred || t.part_runs_code(item) {
+				return true
+			}
+		}
+		return false
+	}
+	if e is Subscript && e.slice is Slice {
+		bounds := e.slice as Slice
+		for bound in [bounds.lower, bounds.upper, bounds.step] {
+			if b := bound {
+				if !t.runs_no_code(b) {
+					return true
+				}
+			}
+		}
+		return t.part_runs_code(e.value)
+	}
+	return !t.runs_no_code(e)
+}
+
+// takes_proven_concat tells whether `e` is a concatenation built as a new array of the item type
+// the frontend proved.
+fn (mut t VTranspiler) takes_proven_concat(e Expr) bool {
+	return e is BinOp && e.op is Add && e.list_items != '' && !t.holds_value_alias(*e.left)
+		&& !t.holds_value_alias(*e.right)
+}
+
+// holds_value_alias tells whether V holds an operand as the runtime's Value, whose `+` is
+// Python's own.
+fn (mut t VTranspiler) holds_value_alias(expr Expr) bool {
+	return (expr is Name && t.any_parameter_names[expr.id])
+		|| t.infer_expr_type(expr) in ['Any', 'pyrt.Value']
 }
 
 fn (t VTranspiler) has_large_integer(expr Expr) bool {
@@ -14372,7 +14465,13 @@ pub fn (mut t VTranspiler) visit_subscript(node Subscript) string {
 			lower := if bound := slice.lower { t.visit_expr(bound) } else { '?int(none)' }
 			upper := if bound := slice.upper { t.visit_expr(bound) } else { '?int(none)' }
 			input := if receiver_type == 'string' { '${value}.runes()' } else { value }
-			result := '${t.runtime_helper('slice_step')}(${input}, ${lower}, ${upper}, ${step})'
+			// as for the concatenation itself, V's checker needs the item type given
+			items := if node.value is BinOp && node.value.list_items != '' {
+				'[${receiver_type[2..]}]'
+			} else {
+				''
+			}
+			result := '${t.runtime_helper('slice_step')}${items}(${input}, ${lower}, ${upper}, ${step})'
 			return if receiver_type == 'string' { '${result}.string()' } else { result }
 		}
 	}
@@ -17679,6 +17778,9 @@ fn (mut t VTranspiler) infer_expr_type(expr Expr) string {
 			return t.func_return_types[expr.id]
 		}
 		BinOp {
+			if expr.list_items != '' {
+				return t.concat_type(expr)
+			}
 			// If either operand is string, result is string (concatenation)
 			left_type := t.infer_expr_type(expr.left)
 			if left_type == 'string' {
