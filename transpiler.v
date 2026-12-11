@@ -14090,6 +14090,10 @@ fn lower_first_ascii(name string) string {
 
 // visit_attribute emits V code for attribute access (Attribute).
 pub fn (mut t VTranspiler) visit_attribute(node Attribute) string {
+	if node.api == '__py2v__.slot_shadowed_class_constant' {
+		return t.unsupported_site('slot_shadowed_class_constant',
+			'a subclass slot can override an inherited class constant', '')
+	}
     if node.api == '__py2v__.keyerror_args_text' {
         t.add_using('pyrt')
         return 'pyrt.repr(pyrt.Value(pyrt.new_tuple(${t.visit_expr(node.value)}.args)))'

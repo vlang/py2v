@@ -2361,6 +2361,114 @@ def _extract_class_declarations(node: ast.ClassDef,
     return decls
 
 
+def _qualify_class_constant_reads(tree: ast.Module, table: Optional[symbols.SymbolTable]) -> bool:
+    """Write `self.ROWS` as `Grid.ROWS`, the module constant the backend declares for a class
+    constant whose name V rejects as a field, where the two are one value: `self` is the
+    first parameter of a plain method of `Grid` or of a class of the file below it, never
+    rebound; `Grid` is bound once in the file, which has no star import; `ROWS` is
+    assigned once in the body of `Grid` and in no other class, not to a lambda, and
+    nothing stores or deletes an attribute of that name, calls it or sets attributes by
+    name. Returns whether the tree changed."""
+    if table is None or any(scope.has_star_import for scope in table.scopes):
+        return False
+    counts: Dict[str, int] = {}
+    for binding in table.bindings:
+        counts[binding.name] = counts.get(binding.name, 0) + 1
+    nodes = list(ast.walk(tree))
+    all_classes = {n.name: n for n in nodes if isinstance(n, ast.ClassDef)}
+    slot_targets = set()
+    for cls in all_classes.values():
+        for stmt in cls.body:
+            if not (isinstance(stmt, ast.Assign)
+                    and any(isinstance(t, ast.Name) and t.id == "__slots__"
+                            for t in stmt.targets)):
+                continue
+            values = (stmt.value.elts if isinstance(stmt.value, (ast.Tuple, ast.List))
+                      else [stmt.value])
+            if any(not isinstance(v, ast.Constant) or not isinstance(v.value, str)
+                   for v in values):
+                return False  # dynamic slots could shadow any class constant
+            seen = set()
+            owner = cls
+            while owner is not None and owner.name not in seen:
+                seen.add(owner.name)
+                slot_targets.update((owner.name, v.value) for v in values)
+                owner = (all_classes.get(owner.bases[0].id)
+                         if len(owner.bases) == 1 and isinstance(owner.bases[0], ast.Name)
+                         else None)
+    if any(isinstance(n, ast.Name) and n.id in ("setattr", "delattr", "vars")
+           or isinstance(n, ast.Attribute) and n.attr in ("__dict__", "__setattr__")
+           or isinstance(n, ast.FunctionDef) and n.name == "__getattribute__" for n in nodes):
+        return False
+    written = {n.attr for n in nodes
+               if isinstance(n, ast.Attribute) and not isinstance(n.ctx, ast.Load)}
+    written |= {n.func.attr for n in nodes
+                if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)}
+    owners: Dict[str, List[ast.ClassDef]] = {}
+    for cls in (n for n in nodes if isinstance(n, ast.ClassDef)):
+        for item in cls.body:
+            targets = (item.targets if isinstance(item, ast.Assign) else [item.target]
+                       if isinstance(item, (ast.AnnAssign, ast.AugAssign)) else [])
+            names = [t.id for t in targets if isinstance(t, ast.Name)]
+            if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                names.append(item.name)
+            for name in names:
+                owners.setdefault(name, []).append(cls)
+    top = {c.name: c for c in tree.body if isinstance(c, ast.ClassDef)}
+    classes = {name: c for name, c in top.items()
+               if counts.get(name) == 1 and not c.keywords and not c.decorator_list
+               and all(isinstance(b, ast.Name) and (b.id in top or b.id == "object"
+                                                     and "object" not in counts)
+                       for b in c.bases)}
+    constants = set()
+    for c in classes.values():
+        for s in c.body:
+            name = s.targets[0].id if (isinstance(s, ast.Assign) and len(s.targets) == 1
+                                       and isinstance(s.targets[0], ast.Name)) else ""
+            # a function or another object read through `self` may be bound to it
+            if (re.search("[A-Z]", name) and len(owners[name]) == 1
+                    and name not in written and (c.name, name) not in slot_targets
+                    and not isinstance(s.value, (ast.Name, ast.Attribute))
+                    and not any(isinstance(v, (ast.Call, ast.Lambda)) for v in ast.walk(s.value))):
+                constants.add((c.name, name))
+    methods = {id(f): c for c in classes.values() for f in c.body
+               if isinstance(f, ast.FunctionDef) and not f.decorator_list
+               and (f.args.posonlyargs + f.args.args)[:1]}
+
+    def defining(cls: ast.ClassDef, name: str) -> Optional[ast.ClassDef]:
+        seen = set()
+        while cls is not None and cls.name not in seen:
+            seen.add(cls.name)
+            if (cls.name, name) in constants:
+                return cls
+            bases = [classes.get(b.id) for b in cls.bases if isinstance(b, ast.Name) and b.id != "object"]
+            cls = bases[0] if len(bases) == 1 else None
+        return None
+
+    changed = False
+    for node in nodes:
+        if not (isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Load)
+                and isinstance(node.value, ast.Name)
+                and (bid := getattr(node.value, "_binding", None)) is not None):
+            continue
+        binding = table.bindings[bid]
+        method = table.scopes[binding.scope]._node
+        cls = methods.get(id(method))
+        if (cls is None or not binding.is_param or binding.rebound
+                or (method.args.posonlyargs + method.args.args)[0].arg != binding.name):
+            continue
+        if (cls.name, node.attr) in slot_targets and node.attr in owners:
+            # A subclass slot descriptor can shadow the base's constant.
+            node._api = "__py2v__.slot_shadowed_class_constant"
+            changed = True
+            continue
+        owner = defining(cls, node.attr)
+        if owner is not None:
+            node.value = ast.copy_location(ast.Name(id=owner.name, ctx=ast.Load()), node.value)
+            changed = True
+    return changed
+
+
 def _attribute_names(tree: ast.Module, slots: Dict[str, ast.expr]) -> List[str]:
     """Every name the file may use as an attribute: the backend gives a field or method
     whose name V rejects a V name that is none of these (`field_spellings`). Keywords
@@ -13516,6 +13624,8 @@ def _process_source(source: str, file_path: str, project: Optional[ProjectFacts]
     if indexed:
         comprehension_targets.rewrite(tree, indexed)
     table = _resolve_bindings(tree)
+    if _qualify_class_constant_reads(tree, table):
+        table = _resolve_bindings(tree)
     unpacked = comprehension_targets.candidates(tree, table) if indexed is None else set()
     if _lower_class_text(tree, table, standalone=project is None):
         table = _resolve_bindings(tree)

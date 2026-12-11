@@ -123,6 +123,7 @@ exception_lowering.v	1
 external_dynamic.v	4
 field_names_grid.v	3
 field_names_records.v	1
+field_names_slot_shadowed_constant.v	1
 float_division_zero_signed_literal.v	1
 frozenset_annotations.v	10
 functools_decorators.v	1
