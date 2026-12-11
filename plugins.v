@@ -1161,7 +1161,7 @@ fn visit_pow(mut t VTranspiler, node Call, args []string) (string, bool, string)
 		node.loc, false) {
 		return code, true, ''
 	}
-	return 'math.pow(${args[0]}, ${args[1]})', true, 'math'
+	return t.float_power(node.args[0], node.args[1], args[0], args[1]), true, 'math'
 }
 
 // Numeric literal provenance is needed because native []f64 can contain Python integers.

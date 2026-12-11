@@ -7,6 +7,20 @@ import pyrt
 
 type Any = pyrt.Value
 
+fn py2v_float_pow1(a f64, b f64) f64 {
+	if a == 0 && b < 0 && math.is_finite(b) {
+		panic('ZeroDivisionError: zero to a negative power')
+	}
+	if a < 0 && math.is_finite(a) && math.is_finite(b) && b != math.floor(b) {
+		panic('py2v_unsupported_complex_power: a negative float to a fractional power is a Python complex number')
+	}
+	power := math.pow(a, b)
+	if math.is_inf(power, 0) && math.is_finite(a) && math.is_finite(b) {
+		panic("OverflowError: (34, 'Numerical result out of range')")
+	}
+	return power
+}
+
 fn py2v_float_sum1(values []f64, start f64, integer_start bool) f64 {
 	mut total := start
 	mut correction := 0.0
@@ -87,8 +101,8 @@ fn py2v_float_mod1(a f64, b f64) f64 {
 fn main() {
 	fs := [1.5, 2.0]
 	gs := [2.0, 0.5, 3.0]
-	println(py2v_float_text1(py2v_float_sum1(arrays.group(fs, gs).map(f * math.pow(g, 2)), 0.0, true)))
-	println(arrays.group(gs, fs).map(py2v_true_div1(f, math.pow(g, 2))))
+	println(py2v_float_text1(py2v_float_sum1(arrays.group(fs, gs).map(f * py2v_float_pow1(g, 2)), 0.0, true)))
+	println(arrays.group(gs, fs).map(py2v_true_div1(f, py2v_float_pow1(g, 2))))
 	zeros := [0.0]
 	ones := [1.0]
 	println(arrays.group(ones, zeros).map(py2v_true_div1(a, b)))
@@ -96,13 +110,13 @@ fn main() {
 		mut r := [][]Any{}
 		for i, v in zeros { r << [Any(i), v] }
 		return r
-	}()).map(math.pow(x, -1)))
+	}()).map(py2v_float_pow1(x, -1)))
 	negatives := [-1.0]
 	println((fn () [][]Any {
 		mut r := [][]Any{}
 		for i, v in negatives { r << [Any(i), v] }
 		return r
-	}()).map(math.pow(x, 0.5)))
+	}()).map(py2v_float_pow1(x, 0.5)))
 	xs := [4, 1]
 	ys := [2, 0]
 	println(if arrays.group(xs, ys).map(py2v_true_div1(a, b) > 1).any(it) {
@@ -111,6 +125,6 @@ fn main() {
 		'False'
 	})
 	minus := [-1]
-	println(arrays.group(zeros, minus).map(math.pow(a, b)))
+	println(arrays.group(zeros, minus).map(py2v_float_pow1(a, b)))
 	println('${arrays.group(ones, zeros).map(py2v_float_floor_div1(a, b))} ${arrays.group(ones, zeros).map(py2v_float_mod1(f64(a), f64(b)))}')
 }

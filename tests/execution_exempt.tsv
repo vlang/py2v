@@ -66,6 +66,11 @@ float_division_zero_signed_literal	does-not-compile	unknown function: py2v_unsup
 float_division_zero_uncaught	differs	line 2: CPython [Traceback (most recent call last):], V [V panic: division by zero]
 float_floor_division_zero_literal	does-not-compile	unknown function: py2v_unsupported_zero_division
 float_floor_division_zero_uncaught	differs	line 2: CPython [Traceback (most recent call last):], V [V panic: ZeroDivisionError: division by zero]
+float_power_caught	differs	line 2: CPython [caught zero to a negative power], V [V panic: ZeroDivisionError: zero to a negative power]
+float_power_complex_uncaught	differs	line 2: CPython [(1.7319121124709868e-16+2.8284271247461903j)], V [V panic: py2v_unsupported_complex_power: a negative float to a fractional power is a Python complex number]
+float_power_literals	does-not-compile	unknown function: py2v_unsupported_power_overflow
+float_power_overflow_uncaught	differs	line 2: CPython [Traceback (most recent call last):], V [V panic: OverflowError: (34, 'Numerical result out of range')]
+float_power_zero_uncaught	differs	line 2: CPython [Traceback (most recent call last):], V [V panic: ZeroDivisionError: zero to a negative power]
 format_dotted	does-not-compile	type `P_struct` has no field named `name`
 functools_decorators	does-not-compile	unknown function: func
 generator	does-not-compile	expected 1 argument, but got 0

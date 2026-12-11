@@ -379,6 +379,20 @@ fn py2v_numeric_add1(a Py2vNumber, b Py2vNumber) Py2vNumber {
 	return Py2vNumber(a.as_float() + b.as_float())
 }
 
+fn py2v_float_pow1(a f64, b f64) f64 {
+	if a == 0 && b < 0 && math.is_finite(b) {
+		panic('ZeroDivisionError: zero to a negative power')
+	}
+	if a < 0 && math.is_finite(a) && math.is_finite(b) && b != math.floor(b) {
+		panic('py2v_unsupported_complex_power: a negative float to a fractional power is a Python complex number')
+	}
+	power := math.pow(a, b)
+	if math.is_inf(power, 0) && math.is_finite(a) && math.is_finite(b) {
+		panic("OverflowError: (34, 'Numerical result out of range')")
+	}
+	return power
+}
+
 fn py2v_numeric_compare_float1(value Py2vNumber, other f64) int {
 	if math.is_nan(other) { return 2 }
 	if value is f64 {
@@ -409,8 +423,8 @@ fn main() {
 	println(py2v_numeric_multiply1(total([0.5]), Py2vNumber(int(2)), 'float_sum_review_results.py:17'))
 	println(py2v_numeric_round_sig1(total([0.125, 0.25]), 2))
 	println(py2v_numeric_add1(total([]), Py2vNumber(int(1))))
-	println(py2v_float_text1(math.pow(total([1.5]).as_float(), 2.0)))
-	println(py2v_float_text1(math.pow(total([]).as_float(), 2.0)))
+	println(py2v_float_text1(py2v_float_pow1(total([1.5]).as_float(), 2.0)))
+	println(py2v_float_text1(py2v_float_pow1(total([]).as_float(), 2.0)))
 	if py2v_numeric_compare_int1(total([0.75, 0.5]), int(1)) == 1 {
 		println('big')
 	}
