@@ -29,6 +29,12 @@ fn (mut self Child) bump(by_ int) int {
 	return self.Registry.bump(by_)
 }
 
+pub fn py2v_new_child() Child {
+	mut py2v_instance := Child{}
+	py2v_instance.init()
+	return py2v_instance
+}
+
 fn locals_demo() int {
 	first_ := 1
 	second_ := 2

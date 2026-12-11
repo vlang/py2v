@@ -67,7 +67,17 @@ fn collect_init_constructors(node Module, mut names map[string]bool) map[string]
 			continue
 		}
 		class_def := stmt as ClassDef
-		initializer := written_initializer(class_def) or { continue }
+		mut seen := map[string]bool{}
+		reference_fields := init_required_reference_fields(class_def, classes, mut seen)
+		written := written_initializer(class_def)
+		inherited := if written != none {
+			InitConstructor{}
+		} else if reference_fields.len == 0 {
+			inherited_init(class_def, classes, found) or { continue }
+		} else {
+			continue
+		}
+		initializer := written or { inherited.init }
 		stem := 'py2v_new_' + to_symbol_ident(emitted_class_name(class_def.name))
 		mut factory := stem
 		mut suffix := 0
@@ -76,24 +86,161 @@ fn collect_init_constructors(node Module, mut names map[string]bool) map[string]
 			factory = '${stem}_${suffix}'
 		}
 		names[factory] = true
-		mut seen := map[string]bool{}
-		reference_fields := init_required_reference_fields(class_def, classes, mut seen)
 		unsupported := if reference_fields.len > 0 {
 			'required_reference_field_' + reference_fields.join('_')
 		} else {
-			''
+			inherited.unsupported
 		}
 		found[class_def.name] = InitConstructor{
 			class_name:             class_def.name
 			factory_name:           factory
-			method_name:            init_method_name(class_def)
+			method_name:            if written == none {
+				inherited.method_name
+			} else {
+				init_method_name(class_def)
+			}
 			init:                   initializer
 			unsupported:            unsupported
 			type_params:            class_def.type_params
-			unresolved_init_fields: class_def.unresolved_init_fields
+			unresolved_init_fields: if written == none {
+				inherited.unresolved_init_fields
+			} else {
+				class_def.unresolved_init_fields
+			}
 		}
 	}
 	return found
+}
+
+// inherited_init is the constructor a class without an `__init__` of its own takes from
+// its one base: Python runs the base's initializer on the new object, which V reaches
+// through the embedded base. Only where the base's construction is not refused and,
+// if the class binds again a method or class attribute of the bases, the initializer
+// reaches neither that name through `self` nor a method of `self`: Python would use the
+// class's own where V uses the base's.
+fn inherited_init(node ClassDef, classes map[string]ClassDef, found map[string]InitConstructor) ?InitConstructor {
+	if node.bases.len != 1 || node.bases[0] !is Name || node.keywords.len > 0
+		|| node.decorator_list.len > 0 || node.type_params.len > 0 {
+		return none
+	}
+	info := found[(node.bases[0] as Name).id] or { return none }
+	if init_signature_error(info) != '' || info.type_params.len > 0 {
+		return none
+	}
+	base_class := classes[info.class_name] or { return none }
+	if node.declarations.len == 0 && forwarding_init(info.init, base_class.declarations.keys()) {
+		return none
+	}
+	mut seen := map[string]bool{}
+	mut defined := map[string]bool{}
+	mut base := classes[(node.bases[0] as Name).id] or { return none }
+	for !seen[base.name] {
+		seen[base.name] = true
+		for stmt in base.body {
+			if stmt is FunctionDef {
+				defined[stmt.name] = true
+			}
+		}
+		for name, _ in base.declarations {
+			defined[name] = true
+		}
+		if base.bases.len != 1 || base.bases[0] !is Name {
+			break
+		}
+		base = classes[(base.bases[0] as Name).id] or { break }
+	}
+	mut again := map[string]bool{}
+	for stmt in node.body {
+		mut names := []string{}
+		match stmt {
+			FunctionDef {
+				if stmt.name == '__new__' || escape_leading_underscore(stmt.name) == info.method_name {
+					return none
+				}
+				names << stmt.name
+			}
+			Assign {
+				for target in stmt.targets {
+					names << if target is Name { target.id } else { return none }
+				}
+			}
+			AnnAssign {
+				names << if stmt.target is Name { stmt.target.id } else { return none }
+			}
+			ExprStmt, Pass {}
+			else {
+				return none
+			}
+		}
+		for name in names {
+			again[name] = again[name] || defined[name]
+		}
+	}
+	if again.values().any(it) {
+		mut params := info.init.args.posonlyargs.clone()
+		params << info.init.args.args
+		receiver := if params.len > 0 { params[0].arg } else { return none }
+		mut refs := InitArgumentRefs{}
+		collect_init_argument_refs(info.init.body, mut refs)
+		if refs.scoped || refs.calls.any(reaches_self(it, receiver))
+			|| refs.attributes.any(it.value is Name && (it.value as Name).id == receiver && again[it.attr]) {
+			// Skipping the inherited factory here would silently construct a
+			// zero-initialized subclass instead of running Python's __init__.
+			return InitConstructor{ ...info, unsupported: 'inherited_override_dispatch' }
+		}
+	}
+	return info
+}
+
+// forwarding_init reports an `__init__` that only stores each of its parameters, in order
+// and without a default, in the field of the same name, the first of `fields`: the struct
+// literal of a class that inherits it already builds the same value.
+fn forwarding_init(init FunctionDef, fields []string) bool {
+	args := init.args
+	if args.args.len == 0 || args.posonlyargs.len > 0 || args.kwonlyargs.len > 0
+		|| args.vararg != none || args.kwarg != none || args.defaults.len > 0
+		|| init.body.len != args.args.len - 1 || fields.len < init.body.len {
+		return false
+	}
+	for i, stmt in init.body {
+		param := args.args[i + 1].arg
+		target, value := stored_value(stmt) or { return false }
+		if target !is Attribute || value !is Name || (value as Name).id != param
+			|| fields[i] != param {
+			return false
+		}
+		field := target as Attribute
+		if field.attr != param || field.value !is Name
+			|| (field.value as Name).id != args.args[0].arg {
+			return false
+		}
+	}
+	return true
+}
+
+// stored_value is the target and the value of an assignment to one target.
+fn stored_value(stmt Stmt) ?(Expr, Expr) {
+	if stmt is Assign && stmt.targets.len == 1 {
+		return stmt.targets[0], *stmt.value
+	}
+	if stmt is AnnAssign {
+		value := stmt.value or { return none }
+		return *stmt.target, *value
+	}
+	return none
+}
+
+// reaches_self reports a call of a method of `receiver` or of `super()`, or one given
+// `receiver`.
+fn reaches_self(call Call, receiver string) bool {
+	if call.func is Attribute {
+		value := *call.func.value
+		if (value is Name && value.id == receiver) || value is Call {
+			return true
+		}
+	}
+	return call.args.any(it is Name && it.id == receiver)
+		|| call.keywords.any(it.value is Name && (it.value as Name).id == receiver)
 }
 
 // Allocate names across the whole V module before emission, independent of

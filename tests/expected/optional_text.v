@@ -88,6 +88,12 @@ pub struct Drawer {
 	Shelf
 }
 
+pub fn py2v_new_drawer(count ?int, label ?string) Drawer {
+	mut py2v_instance := Drawer{}
+	py2v_instance.init(count, label)
+	return py2v_instance
+}
+
 fn half(n int) ?int {
 	if math.modulo_floored[int](n, 2) == 0 {
 		return math.divide_floored[int](n, 2).quot
@@ -151,9 +157,7 @@ fn main_func() {
 	println(('${py2v_optional_text1(shelf.count)} ${py2v_optional_repr1(shelf.label)}').str() + ' ' + (py2v_optional_text1([shelf.label])).str() + ' ' + (py2v_optional_text1({
 		'r': shelf.ratio
 	})).str())
-	drawer := Drawer{
-		Shelf: Shelf{ count: none, label: 'low' }
-	}
+	drawer := py2v_new_drawer(none, 'low')
 	println((py2v_optional_text1(drawer.first())).str() + ' ' + (py2v_optional_text1(drawer.label)).str() + ' ' + (py2v_optional_text1(Shelf.parse('12'))).str() + ' ' + (py2v_optional_text1(Shelf.parse('x'))).str())
 	flag := true
 	point := py2v_new_point(5, 6)

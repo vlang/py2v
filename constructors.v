@@ -301,9 +301,10 @@ fn init_argument_is_simple(expr Expr) bool {
 
 struct InitArgumentRefs {
 mut:
-	names  map[string]Name
-	calls  []Call
-	scoped bool
+	names      map[string]Name
+	calls      []Call
+	attributes []Attribute
+	scoped     bool
 }
 
 fn collect_init_argument_refs[T](node T, mut refs InitArgumentRefs) {
@@ -316,6 +317,9 @@ fn collect_init_argument_refs[T](node T, mut refs InitArgumentRefs) {
 	}
 	$if T is Call {
 		refs.calls << node
+	}
+	$if T is Attribute {
+		refs.attributes << node
 	}
 	$if T is $option {
 		if value := node { collect_init_argument_refs(value, mut refs) }
