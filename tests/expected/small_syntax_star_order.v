@@ -18,6 +18,6 @@ fn middle(tag string) []int {
 }
 
 fn main() {
-	println(arrays.flatten([left(), [right()]].clone()))
-	println(arrays.flatten([[right()], left(), middle('M')].clone()))
+	println(arrays.flatten[int]([left(), [right()]]))
+	println(arrays.flatten[int]([[right()], left(), middle('M')]))
 }

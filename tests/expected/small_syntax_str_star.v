@@ -8,9 +8,9 @@ fn nums() []int {
 
 fn main() {
 	xs := [1, 2]
-	println(arrays.append(xs, [3]).str())
-	println('${arrays.flatten([nums(), [nums().len]].clone()).str()} ${arrays.append([0], xs).str()}')
+	println(arrays.append[int](xs, [3]).str())
+	println('${arrays.flatten[int]([nums(), [nums().len]]).str()} ${arrays.append[int]([0], xs).str()}')
 	ys := ['a']
-	println((1).str() + ' ' + arrays.append(ys, ['b']).str())
-	println('n|${arrays.flatten([xs, [xs.len]].clone())}')
+	println((1).str() + ' ' + arrays.append[string](ys, ['b']).str())
+	println('n|${arrays.append[int](xs, [xs.len])}')
 }

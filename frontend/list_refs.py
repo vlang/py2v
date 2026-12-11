@@ -1104,6 +1104,10 @@ def lower(tree, chosen, runtime_call):
                     if name == 'list' and node.args:
                         arg = node.args[0]
                         copied = clone(arg, 'keys' if chosen.entry(arg).get('k') == 'dict' else 'copy')
+                        # the copy is the list the call made, of the call's type
+                        for layer in ('_type', '_assumed', '_represented'):
+                            if hasattr(node, layer):
+                                setattr(copied, layer, getattr(node, layer))
                         return wrap(copied, node) if returns_ref else copied
                     if returns_ref and name in ('sorted',):
                         return wrap(node, node)

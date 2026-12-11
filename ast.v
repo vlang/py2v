@@ -351,6 +351,9 @@ pub mut:
 	ctx          ExprContext
 	loc          Location
 	v_annotation ?string
+	// list_items annotates the items of a display with starred lists where the frontend proved
+	// every part of one exactly known item type
+	list_items string
 }
 
 pub struct Tuple {

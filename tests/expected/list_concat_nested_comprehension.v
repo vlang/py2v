@@ -1,5 +1,8 @@
 module main
 
+import math
+import arrays
+
 fn primes_below(n int) []int {
 	return [2] + py2v_range_array1(py2v_range_bound1(3), py2v_range_bound1(n), py2v_range_bound1(2)).filter(fn (py2v_comp_item1 int) bool {
 		return (fn [py2v_comp_item1] (py2v_comp_values3 []int) bool {
@@ -70,6 +73,58 @@ fn py2v_truth1[T](value T) bool {
 	}
 }
 
+@[noreturn]
+fn py2v_integer_overflow1(site string, operation string) {
+	flush_stdout()
+	eprintln('py2v_integer_overflow: ${site}: ${operation} exceeds the V int range')
+	exit(1)
+}
+
+@[inline]
+fn py2v_integer_add1(a int, b int, site string, operation string) int {
+	max := int(9223372036854775807)
+	min := -max - 1
+	if (b > 0 && a > max - b) || (b < 0 && a < min - b) { py2v_integer_overflow1(site, operation) }
+	return a + b
+}
+
+fn py2v_integer_sum1[T](items []T, start int, site string) int {
+	$if (T is $int && T !is u64) || T is bool {
+		mut total := start
+		for item in items { total = py2v_integer_add1(total, int(item), site, 'sum') }
+		return total
+	} $else {
+		$compile_error('py2v_unsupported_integer_sum: expected native integer elements')
+	}
+}
+
+fn py2v_integer_inferred_sum1[T](items []T, start int, site string) T {
+	$if T is u64 {
+		$compile_error('py2v_unsupported_wide_integer: sum may exceed u64')
+	} $else $if T is $int {
+		value := py2v_integer_sum1(items, start, site)
+		if value < int(math.minof[T]()) || value > int(math.maxof[T]()) {
+			py2v_integer_overflow1(site, 'integer narrowing')
+		}
+		return T(value)
+	} $else $if T is $float {
+		$compile_error('py2v_unsupported_unproven_float_sum: Python element types are not proven')
+	} $else {
+		$compile_error('py2v_unsupported_integer_sum: expected native integer elements')
+	}
+}
+
 fn main() {
 	println(primes_below(20))
+	evens := [2, 4]
+	println(arrays.flatten([evens, [py2v_integer_inferred_sum1(py2v_range_array1(py2v_range_bound1(3), py2v_range_bound1(20), py2v_range_bound1(2)).filter(fn (py2v_comp_item4 int) bool {
+		return (fn [py2v_comp_item4] (py2v_comp_values6 []int) bool {
+			for py2v_comp_item5 in py2v_comp_values6 {
+				if !(py2v_truth1(py2v_integer_mod1(py2v_comp_item4, py2v_comp_item5, 'list_concat_nested_comprehension.py:11'))) {
+					return false
+				}
+			}
+			return true
+		})(py2v_range_array1(py2v_range_bound1(3), py2v_range_bound1(py2v_comp_item4), py2v_range_bound1(2)))
+	}).map(it), 0, 'list_concat_nested_comprehension.py:11')]].clone()))
 }

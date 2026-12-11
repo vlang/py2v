@@ -7,3 +7,5 @@ def primes_below(n: int) -> list[int]:
 
 
 print(primes_below(20))
+evens = [2, 4]
+print([*evens, sum(i for i in range(3, 20, 2) if all(i % d for d in range(3, i, 2)))])
