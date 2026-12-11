@@ -157,6 +157,9 @@ mut:
 	loop_idents           map[string]bool
 	integer_loop_bounds   map[string]NativeIntegerBounds
 	integer_update_names  []string
+	integer_item_names    []string
+	integer_item_spine    map[string]bool
+	generic_function      bool
 	integer_return_inputs map[string][]int
 	integer_return_names  []string
 	proven_counter_step   string
@@ -648,7 +651,16 @@ pub fn (mut t VTranspiler) visit_module(node Module) string {
 	t.sum_array_results = map[string]bool{}
 	t.sum_uniform_array_results = map[string]bool{}
 	t.integer_return_inputs = map[string][]int{}
-	find_growth_calls(hoisted_body, false, mut t.integer_return_inputs)
+	mut growth_identity_wrappers := map[string]bool{}
+	for name, f in signatures {
+		if f.args.args.len != 1 || f.body.len != 1 || f.body[0] !is Return { continue }
+		returned := (f.body[0] as Return).value or { continue }
+		if returned is Name && returned.id == f.args.args[0].arg {
+			growth_identity_wrappers[name] = true
+		}
+	}
+	find_growth_calls(hoisted_body, false, bindings['list'] == 0, growth_identity_wrappers,
+		mut t.integer_return_inputs)
 	propagate_growth_calls(hoisted_body, mut t.integer_return_inputs)
 	t.numeric_array_results = map[string]bool{}
 	t.numeric_scalar_results = map[string]bool{}
@@ -1204,8 +1216,31 @@ fn (mut t VTranspiler) generic_integer_declaration(kind string, name string) str
 		'\t\treturn fallback(a, b)\n\t}\n}'
 }
 
+// same_type_add checks an addition whose two operands have one V type, which it keeps. Unlike
+// generic_integer it takes no callback, so V also compiles it inside a string or another call.
+fn (mut t VTranspiler) same_type_add(a string, b string, loc Location) string {
+	t.require_integer_helper('add')
+	t.runtime_helper('integer_overflow')
+	t.add_using('math')
+	return '${t.runtime_helper('integer_same_add')}(${a}, ${b}, ${t.integer_site(loc)})'
+}
+
+fn (mut t VTranspiler) same_type_add_declaration(name string) string {
+	checked := t.runtime_helper_name('integer_add')
+	failure := t.runtime_helper_name('integer_overflow')
+	return 'fn ${name}[T](a T, b T, site string) T {\n' +
+		'\t\$if T is \$int && T !is u64 {\n' +
+		"\t\tvalue := ${checked}(int(a), int(b), site, 'addition')\n" +
+		'\t\tif value < int(math.minof[T]()) || value > int(math.maxof[T]()) {\n' +
+		"\t\t\t${failure}(site, 'integer narrowing')\n\t\t}\n" +
+		'\t\treturn T(value)\n\t} \$else {\n\t\treturn a + b\n\t}\n}'
+}
+
 // integer_helper_declaration emits the checked or exact native integer operations.
 fn (mut t VTranspiler) integer_helper_declaration(kind string, name string) string {
+	if kind == 'integer_same_add' {
+		return t.same_type_add_declaration(name)
+	}
 	if kind.starts_with('integer_generic_') {
 		return t.generic_integer_declaration(kind.trim_string_left('integer_generic_'), name)
 	}
@@ -2566,6 +2601,11 @@ fn literal_signed_integer(expr Expr) ?i64 {
 	return none
 }
 
+fn is_signed_literal(expr Expr) bool {
+	literal_signed_integer(expr) or { return false }
+	return true
+}
+
 struct NativeIntegerBounds {
 	low  i64
 	high i64
@@ -2682,6 +2722,165 @@ fn reads_integer_update(expr Expr, names []string) bool {
 	}
 }
 
+// reads_comprehension_item reports whether `expr` reads an item in `names`, directly or
+// through an if-expression, a container display, a call argument or an f-string.
+fn reads_comprehension_item(expr Expr, names []string) bool {
+	if reads_integer_update(expr, names) {
+		return true
+	}
+	return match expr {
+		IfExp {
+			reads_comprehension_item(*expr.body, names)
+				|| reads_comprehension_item(*expr.orelse, names)
+		}
+		List { expr.elts.any(reads_comprehension_item(it, names)) }
+		Tuple { expr.elts.any(reads_comprehension_item(it, names)) }
+		Set { expr.elts.any(reads_comprehension_item(it, names)) }
+		Dict { expr.values.any(reads_comprehension_item(it, names)) }
+		Call {
+			expr.args.any(reads_comprehension_item(it, names))
+				|| expr.keywords.any(reads_comprehension_item(it.value, names))
+		}
+		Subscript { reads_comprehension_item(*expr.value, names) }
+		BinOp {
+			reads_comprehension_item(*expr.left, names)
+				|| reads_comprehension_item(*expr.right, names)
+		}
+		UnaryOp { reads_comprehension_item(*expr.operand, names) }
+		BoolOp { expr.values.any(reads_comprehension_item(it, names)) }
+		FormattedValue { reads_comprehension_item(*expr.value, names) }
+		JoinedStr { expr.values.any(reads_comprehension_item(it, names)) }
+		else { false }
+	}
+}
+
+// native_comprehension_item_type reports whether `expr` is a native integer: an if-expression
+// is one when both branches are, even when the frontend gives the node itself no such type.
+fn (mut t VTranspiler) native_comprehension_item_type(expr Expr, inferred string) bool {
+	if native_integer_type(inferred) {
+		return true
+	}
+	if expr is IfExp {
+		return t.native_comprehension_item_type(*expr.body, t.infer_expr_type(*expr.body))
+			&& t.native_comprehension_item_type(*expr.orelse, t.infer_expr_type(*expr.orelse))
+	}
+	return false
+}
+
+// builtin_integer_aggregate_operand reports whether `expr` calls the builtin sum, min or max,
+// whose result over native integers is a native integer.
+fn (t &VTranspiler) builtin_integer_aggregate_operand(expr Expr) bool {
+	if expr is Call && expr.func is Name {
+		return expr.func.id in ['sum', 'min', 'max']
+			&& expr.func.id !in t.module_functions
+			&& !t.is_bound_in_scope(expr.func.id)
+	}
+	return false
+}
+
+// recurrence_items returns the names that `target` binds to items of `iter` when those
+// items are values of an integer recurrence in `names`: looping over the list that a loop
+// statement rebinds grows with it. A range counter or an enumerate index counts positions.
+fn (t &VTranspiler) recurrence_items(target Expr, iter Expr, names []string) []string {
+	if iter is IfExp {
+		mut found := t.recurrence_items(target, *iter.body, names)
+		found << t.recurrence_items(target, *iter.orelse, names)
+		return found
+	}
+	if iter is ListComp {
+		if iter.generators.len == 1 && iter.generators[0].ifs.len == 0
+			&& !iter.generators[0].is_async && iter.elt is Name
+			&& iter.generators[0].target is Name
+			&& (iter.elt as Name).id == (iter.generators[0].target as Name).id {
+			return t.recurrence_items(target, *iter.generators[0].iter, names)
+		}
+	}
+	if iter is GeneratorExp {
+		if iter.generators.len == 1 && iter.generators[0].ifs.len == 0
+			&& !iter.generators[0].is_async && iter.elt is Name
+			&& iter.generators[0].target is Name
+			&& (iter.elt as Name).id == (iter.generators[0].target as Name).id {
+			return t.recurrence_items(target, *iter.generators[0].iter, names)
+		}
+	}
+	parts := match target {
+		Tuple { target.elts }
+		List { target.elts }
+		else { []Expr{} }
+	}
+	if iter is Call {
+		func := iter.func
+		if func is Name && iter.keywords.len == 0 && func.id !in t.module_functions
+			&& !t.is_bound_in_scope(func.id) {
+			if func.id == 'range' { return [] }
+			if func.id == 'enumerate' && parts.len == 2 && iter.args.len > 0 {
+				return t.recurrence_items(parts[1], iter.args[0], names)
+			}
+			if func.id == 'zip' && parts.len == iter.args.len {
+				mut found := []string{}
+				for i, part in parts {
+					found << t.recurrence_items(part, iter.args[i], names)
+				}
+				return found
+			}
+		}
+		if func is Attribute && reads_integer_update(func.value, names) {
+			return for_target_names(target)
+		}
+	}
+	return if reads_integer_update(iter, names) { for_target_names(target) } else { [] }
+}
+
+// carry_comprehension_recurrence records the loop names of `generators` that take items
+// of an integer recurrence, and the additions `elts` compute directly from them, and returns
+// both to restore afterwards.
+fn (mut t VTranspiler) carry_comprehension_recurrence(generators []Comprehension, elts []Expr) ([]string, map[string]bool) {
+	saved, saved_spine := t.integer_item_names, t.integer_item_spine
+	mut names := t.integer_update_names.clone()
+	names << saved
+	if names.len > 0 {
+		mut items := saved.clone()
+		for gen in generators {
+			found := t.recurrence_items(gen.target, gen.iter, names)
+			names << found
+			items << found
+		}
+		t.integer_item_names = items
+		mut spine := map[string]bool{}
+		for elt in elts {
+			arithmetic_spine(elt, mut spine)
+		}
+		t.integer_item_spine = spine
+	}
+	return saved, saved_spine
+}
+
+// arithmetic_spine records the spans of the additions an element computes directly: the
+// element and its operands through arithmetic, unary operators and conditional expressions.
+// One inside a call, a display or a formatted string keeps V's operator, as V cannot type the
+// checked helper there.
+fn arithmetic_spine(expr Expr, mut spans map[string]bool) {
+	match expr {
+		BinOp {
+			spans[span_key(expr.loc)] = true
+			arithmetic_spine(*expr.left, mut spans)
+			arithmetic_spine(*expr.right, mut spans)
+		}
+		UnaryOp {
+			arithmetic_spine(*expr.operand, mut spans)
+		}
+		IfExp {
+			arithmetic_spine(*expr.body, mut spans)
+			arithmetic_spine(*expr.orelse, mut spans)
+		}
+		else {}
+	}
+}
+
+fn span_key(loc Location) string {
+	return '${loc.lineno}:${loc.col_offset}:${loc.end_lineno}:${loc.end_col_offset}'
+}
+
 fn growth_targets(target Expr) []string {
 	return match target {
 		Subscript { growth_targets(*target.value) }
@@ -2721,26 +2920,61 @@ fn growth_copy_targets(body []Stmt) map[string][]string {
 }
 
 // find_growth_calls records direct calls that feed their output back into an input.
-fn find_growth_calls(stmts []Stmt, in_loop bool, mut inputs map[string][]int) {
+fn find_growth_calls(stmts []Stmt, in_loop bool, builtin_list bool, identity_wrappers map[string]bool, mut inputs map[string][]int) {
 	for stmt in stmts {
 		match stmt {
-			FunctionDef { find_growth_calls(stmt.body, false, mut inputs) }
+			FunctionDef {
+				find_growth_calls(stmt.body, false, builtin_list, identity_wrappers, mut inputs)
+			}
 			For, While {
-				find_growth_calls(stmt.body, true, mut inputs)
-				find_growth_calls(stmt.orelse, in_loop, mut inputs)
+				find_growth_calls(stmt.body, true, builtin_list, identity_wrappers, mut inputs)
+				find_growth_calls(stmt.orelse, in_loop, builtin_list, identity_wrappers, mut inputs)
 			}
 			If {
-				find_growth_calls(stmt.body, in_loop, mut inputs)
-				find_growth_calls(stmt.orelse, in_loop, mut inputs)
+				find_growth_calls(stmt.body, in_loop, builtin_list, identity_wrappers, mut inputs)
+				find_growth_calls(stmt.orelse, in_loop, builtin_list, identity_wrappers, mut inputs)
 			}
 			Assign {
 				if !in_loop || stmt.targets.len != 1 || stmt.targets[0] !is Name { continue }
 				target := stmt.targets[0] as Name
 				value := *stmt.value
-				if value is Call && value.func is Name {
-					for i, arg in value.args {
-						if arg is Name && arg.id == target.id && i !in inputs[value.func.id] {
-							inputs[value.func.id] << i
+				// A full slice preserves the returned elements of the growing call.
+				mut source := value
+				if value is Subscript && value.slice is Slice {
+					slice := value.slice as Slice
+					if slice.lower == none && slice.upper == none && slice.step == none
+						&& value.value is Call {
+						source = value.value
+					}
+				}
+				// Builtin list() copies the returned sequence without changing its
+				// items. Only unwrap when no parameter, local or module scope binds list.
+				if builtin_list && source is Call && source.func is Name
+					&& source.func.id == 'list' && source.args.len == 1
+					&& source.keywords.len == 0 && source.args[0] is Call {
+					source = source.args[0]
+				}
+				// The frontend rewrites built-in list(call(...)) into
+				// call(...).copy(). Preserve the recurrence through this list copy.
+				if builtin_list && source is Call && source.args.len == 0
+					&& source.keywords.len == 0 && source.func is Attribute {
+					member := source.func as Attribute
+					if member.attr == 'copy' && member.value is Call
+						&& (member.value.v_annotation or { '' }).starts_with('list[') {
+						source = member.value
+					}
+				}
+				// Only proven one-argument identity wrappers, however nested, let the inner
+				// growing call's result feed back into its original argument.
+				for source is Call && source.func is Name
+					&& identity_wrappers[source.func.id] && source.args.len == 1
+					&& source.keywords.len == 0 && source.args[0] is Call {
+					source = source.args[0]
+				}
+				if source is Call && source.func is Name {
+					for i, arg in source.args {
+						if arg is Name && arg.id == target.id && i !in inputs[source.func.id] {
+							inputs[source.func.id] << i
 						}
 					}
 				}
@@ -2996,7 +3230,28 @@ fn (mut t VTranspiler) native_integer_binary(op string, left Expr, right Expr, a
 	recurrence := (augmented && t.loop_breaks.len > 0)
 		|| reads_integer_update(left, t.integer_update_names)
 		|| reads_integer_update(right, t.integer_update_names)
-	growth := t.integer_growth_point(kind, [left, right], recurrence)
+	// An item of a comprehension over a recurrence grows with it. Its V type is the one V
+	// gives the list, which can be i64 or u8 where py2v infers int, so a generic helper, which
+	// keeps that type, checks the addition, on the element's arithmetic spine only. V's `+`
+	// gives a literal operand the item's type and the helper does not, so an addition with a
+	// literal stays native, as does one in a generic function, where V does not infer the
+	// helper's types.
+	item := !recurrence && kind == 'add' && !t.generic_function && lt != 'bool' && rt != 'bool'
+		&& t.integer_item_spine[span_key(loc)]
+		&& t.native_comprehension_item_type(left, lt) && t.native_comprehension_item_type(right, rt)
+		&& !is_signed_literal(left)
+		&& !is_signed_literal(right) && (reads_comprehension_item(left, t.integer_item_names)
+		|| reads_comprehension_item(right, t.integer_item_names))
+	growth := t.integer_growth_point(kind, [left, right], recurrence || item)
+	if item && growth {
+		// V fails to instantiate generic calls whose arguments contain option
+		// unwrapping from arrays.sum(). Its builtin result is a native int.
+		if lt == 'int' && rt == 'int' && t.builtin_integer_aggregate_operand(left)
+			&& t.builtin_integer_aggregate_operand(right) {
+			return t.checked_integer(kind, [a, b], loc)
+		}
+		return t.same_type_add(a, b, loc)
+	}
 	if !native_integer_type(lt) || !native_integer_type(rt) {
 		if kind == 'power' && unresolved_native_type(lt) && native_integer_type(rt) {
 			return t.checked_integer('inferred_power', [a, native_integer_input(rt, b)], loc)
@@ -4403,6 +4658,10 @@ pub fn (mut t VTranspiler) visit_function_def(node FunctionDef) string {
 		t.generator_signatures[sig_key] = GeneratorSignature{yield_type, node.args, node.is_class_method && node.decorator_kind != 'staticmethod', static_cls, t.generator_needs_sequential_resume(node.body)}
 	}
 
+	// The body of a function with type parameters, where V does not infer generic helpers.
+	saved_generic := t.generic_function
+	t.generic_function = generics.len > 0 || (node.is_nested && saved_generic)
+	defer { t.generic_function = saved_generic }
 	// A function names its generic types; a method takes them from its receiver.
 	generic_list := if generics.len > 0 && !node.is_class_method {
 		'[${generics.join(', ')}]'
@@ -14513,6 +14772,12 @@ fn (mut t VTranspiler) comp_binds_py2v_format(generators []Comprehension) bool {
 
 // visit_dict_comp emits V code for dict comprehensions (DictComp).
 pub fn (mut t VTranspiler) visit_dict_comp(node DictComp) string {
+	elts := [*node.key, *node.value]
+	saved_items, saved_spine := t.carry_comprehension_recurrence(node.generators, elts)
+	defer {
+		t.integer_item_names = saved_items
+		t.integer_item_spine = saved_spine
+	}
 	if code := t.visit_map_items_comprehension(node.generators, node.value, *node.key) {
 		return code
 	}
@@ -14598,6 +14863,11 @@ pub fn (mut t VTranspiler) visit_generator_exp(node GeneratorExp) string {
 fn (mut t VTranspiler) visit_generator_exp_impl(elt Expr, generators []Comprehension, count bool) string {
 	if generators.len == 0 {
 		return '[]'
+	}
+	saved_items, saved_spine := t.carry_comprehension_recurrence(generators, [elt])
+	defer {
+		t.integer_item_names = saved_items
+		t.integer_item_spine = saved_spine
 	}
 	saved_declared_optional := t.declared_optional.clone()
 	defer { t.declared_optional = saved_declared_optional }
