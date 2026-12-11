@@ -64,6 +64,8 @@ fib_with_argparse	needs-dependency	Imports argparse_dataclass, which the suite d
 float_division_zero_literal	does-not-compile	unknown function: py2v_unsupported_zero_division
 float_division_zero_signed_literal	does-not-compile	unknown function: py2v_unsupported_zero_division
 float_division_zero_uncaught	differs	line 2: CPython [Traceback (most recent call last):], V [V panic: division by zero]
+float_floor_division_zero_literal	does-not-compile	unknown function: py2v_unsupported_zero_division
+float_floor_division_zero_uncaught	differs	line 2: CPython [Traceback (most recent call last):], V [V panic: ZeroDivisionError: division by zero]
 format_dotted	does-not-compile	type `P_struct` has no field named `name`
 functools_decorators	does-not-compile	unknown function: func
 generator	does-not-compile	expected 1 argument, but got 0

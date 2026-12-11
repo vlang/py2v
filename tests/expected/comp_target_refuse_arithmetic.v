@@ -61,6 +61,18 @@ fn py2v_true_div1(a f64, b f64) f64 {
 	return a / b
 }
 
+fn py2v_float_floor_div1(a f64, b f64) f64 {
+	if b == 0 {
+		panic('ZeroDivisionError: division by zero')
+	}
+	remainder := math.fmod(a, b)
+	mut quotient := (a - remainder) / b
+	if remainder != 0 && (remainder < 0) != (b < 0) { quotient-- }
+	if quotient == 0 { return math.copysign(0.0, a / b) }
+	floored := math.floor(quotient)
+	return if quotient - floored > 0.5 { floored + 1.0 } else { floored }
+}
+
 fn py2v_float_mod1(a f64, b f64) f64 {
 	if b == 0 { panic('float modulo by zero') }
 	mut r := math.fmod(a, b)
@@ -100,5 +112,5 @@ fn main() {
 	})
 	minus := [-1]
 	println(arrays.group(zeros, minus).map(math.pow(a, b)))
-	println('${arrays.group(ones, zeros).map(math.floor(a / b))} ${arrays.group(ones, zeros).map(py2v_float_mod1(f64(a), f64(b)))}')
+	println('${arrays.group(ones, zeros).map(py2v_float_floor_div1(a, b))} ${arrays.group(ones, zeros).map(py2v_float_mod1(f64(a), f64(b)))}')
 }
