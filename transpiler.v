@@ -3848,7 +3848,10 @@ fn (mut t VTranspiler) emit_delete_target(target Expr) []string {
 			}
 			base := t.visit_expr(sub.value)
 			index := t.visit_expr(sub.slice)
-			coll_type := t.infer_expr_type(sub.value)
+			mut coll_type := t.infer_expr_type(sub.value)
+			if coll_type == '' && t.emitted_type(sub.value).starts_with('map[') {
+				coll_type = t.emitted_type(sub.value) // a dict field of a class
+			}
 			if coll_type.starts_with('map[') || sub.value is Dict {
 				return ['${base}.delete(${t.map_read(sub, 'map_key', base, index)})']
 			}
