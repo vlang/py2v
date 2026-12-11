@@ -653,14 +653,26 @@ pub fn (mut t VTranspiler) visit_module(node Module) string {
 	t.integer_return_inputs = map[string][]int{}
 	mut growth_identity_wrappers := map[string]bool{}
 	for name, f in signatures {
-		if f.args.args.len != 1 || f.body.len != 1 || f.body[0] !is Return { continue }
+		mut args := f.args.posonlyargs.clone()
+		args << f.args.args
+		if args.len != 1 || f.body.len != 1 || f.body[0] !is Return { continue }
 		returned := (f.body[0] as Return).value or { continue }
-		if returned is Name && returned.id == f.args.args[0].arg {
+		if returned is Name && returned.id == args[0].arg {
 			growth_identity_wrappers[name] = true
 		}
 	}
-	find_growth_calls(hoisted_body, false, bindings['list'] == 0, growth_identity_wrappers,
-		mut t.integer_return_inputs)
+	// An unrelated function parameter named list does not shadow the
+	// module-level builtin. Count these parameters separately, and disable
+	// builtin-list unwrapping in their own scope.
+	mut local_list_parameters := 0
+	for stmt in hoisted_body {
+		if stmt is FunctionDef {
+			local_list_parameters += stmt.args.posonlyargs.filter(it.arg == 'list').len
+			local_list_parameters += stmt.args.args.filter(it.arg == 'list').len
+		}
+	}
+	find_growth_calls(hoisted_body, false, bindings['list'] == local_list_parameters,
+		growth_identity_wrappers, mut t.integer_return_inputs)
 	propagate_growth_calls(hoisted_body, mut t.integer_return_inputs)
 	t.numeric_array_results = map[string]bool{}
 	t.numeric_scalar_results = map[string]bool{}
@@ -2788,7 +2800,7 @@ fn (t &VTranspiler) recurrence_items(target Expr, iter Expr, names []string) []s
 		return found
 	}
 	if iter is ListComp {
-		if iter.generators.len == 1 && iter.generators[0].ifs.len == 0
+		if iter.generators.len == 1
 			&& !iter.generators[0].is_async && iter.elt is Name
 			&& iter.generators[0].target is Name
 			&& (iter.elt as Name).id == (iter.generators[0].target as Name).id {
@@ -2796,12 +2808,18 @@ fn (t &VTranspiler) recurrence_items(target Expr, iter Expr, names []string) []s
 		}
 	}
 	if iter is GeneratorExp {
-		if iter.generators.len == 1 && iter.generators[0].ifs.len == 0
+		if iter.generators.len == 1
 			&& !iter.generators[0].is_async && iter.elt is Name
 			&& iter.generators[0].target is Name
 			&& (iter.elt as Name).id == (iter.generators[0].target as Name).id {
 			return t.recurrence_items(target, *iter.generators[0].iter, names)
 		}
+	}
+	// A singleton list containing a subscript of the recurring iterable
+	// carries exactly that item, including its integer type.
+	if iter is List && iter.elts.len == 1 && iter.elts[0] is Subscript
+		&& reads_integer_update(iter.elts[0], names) {
+		return for_target_names(target)
 	}
 	parts := match target {
 		Tuple { target.elts }
@@ -2907,6 +2925,12 @@ fn growth_copy_targets(body []Stmt) map[string][]string {
 		value := *assignment.value
 		if target is Name && value is Name {
 			copies[value.id] << target.id
+		} else if target is Name && value is Subscript && value.slice is Slice {
+			slice := value.slice as Slice
+			if slice.lower == none && slice.upper == none && slice.step == none
+				&& value.value is Name {
+				copies[(value.value as Name).id] << target.id
+			}
 		} else if target is Tuple && value is Tuple && target.elts.len == value.elts.len {
 			for i, name in target.elts {
 				from := value.elts[i]
@@ -2919,12 +2943,33 @@ fn growth_copy_targets(body []Stmt) map[string][]string {
 	return copies
 }
 
+// growth_list_copy_source proves a chain of builtin list copies eventually
+// copies a result annotated as a list, rather than assuming an arbitrary copy
+// method is lossless.
+fn growth_list_copy_source(expr Expr) bool {
+	if expr is Call {
+		if (expr.v_annotation or { '' }).starts_with('list[') {
+			return true
+		}
+		if expr.args.len == 0 && expr.keywords.len == 0 && expr.func is Attribute {
+			member := expr.func as Attribute
+			if member.attr == 'copy' {
+				return growth_list_copy_source(member.value)
+			}
+		}
+	}
+	return false
+}
+
 // find_growth_calls records direct calls that feed their output back into an input.
 fn find_growth_calls(stmts []Stmt, in_loop bool, builtin_list bool, identity_wrappers map[string]bool, mut inputs map[string][]int) {
 	for stmt in stmts {
 		match stmt {
 			FunctionDef {
-				find_growth_calls(stmt.body, false, builtin_list, identity_wrappers, mut inputs)
+				local_list := builtin_list
+					&& !stmt.args.posonlyargs.any(it.arg == 'list')
+					&& !stmt.args.args.any(it.arg == 'list')
+				find_growth_calls(stmt.body, false, local_list, identity_wrappers, mut inputs)
 			}
 			For, While {
 				find_growth_calls(stmt.body, true, builtin_list, identity_wrappers, mut inputs)
@@ -2938,38 +2983,41 @@ fn find_growth_calls(stmts []Stmt, in_loop bool, builtin_list bool, identity_wra
 				if !in_loop || stmt.targets.len != 1 || stmt.targets[0] !is Name { continue }
 				target := stmt.targets[0] as Name
 				value := *stmt.value
-				// A full slice preserves the returned elements of the growing call.
+				// Full slices, builtin list copies, and proven identity functions may
+				// be nested in any order. Each layer preserves the returned elements.
 				mut source := value
-				if value is Subscript && value.slice is Slice {
-					slice := value.slice as Slice
-					if slice.lower == none && slice.upper == none && slice.step == none
-						&& value.value is Call {
-						source = value.value
+				for {
+					if source is Subscript && source.slice is Slice {
+						slice := source.slice as Slice
+						if slice.lower == none && slice.upper == none && slice.step == none
+							&& (source.value is Call || source.value is Subscript) {
+							source = source.value
+							continue
+						}
 					}
-				}
-				// Builtin list() copies the returned sequence without changing its
-				// items. Only unwrap when no parameter, local or module scope binds list.
-				if builtin_list && source is Call && source.func is Name
-					&& source.func.id == 'list' && source.args.len == 1
-					&& source.keywords.len == 0 && source.args[0] is Call {
-					source = source.args[0]
-				}
-				// The frontend rewrites built-in list(call(...)) into
-				// call(...).copy(). Preserve the recurrence through this list copy.
-				if builtin_list && source is Call && source.args.len == 0
-					&& source.keywords.len == 0 && source.func is Attribute {
-					member := source.func as Attribute
-					if member.attr == 'copy' && member.value is Call
-						&& (member.value.v_annotation or { '' }).starts_with('list[') {
-						source = member.value
+					if builtin_list && source is Call && source.func is Name
+						&& source.func.id == 'list' && source.args.len == 1
+						&& source.keywords.len == 0 && source.args[0] is Call {
+						source = source.args[0]
+						continue
 					}
-				}
-				// Only proven one-argument identity wrappers, however nested, let the inner
-				// growing call's result feed back into its original argument.
-				for source is Call && source.func is Name
-					&& identity_wrappers[source.func.id] && source.args.len == 1
-					&& source.keywords.len == 0 && source.args[0] is Call {
-					source = source.args[0]
+					// The frontend may lower builtin list(call(...)) to call(...).copy().
+					if builtin_list && source is Call && source.args.len == 0
+						&& source.keywords.len == 0 && source.func is Attribute {
+						member := source.func as Attribute
+						if member.attr == 'copy' && member.value is Call
+							&& growth_list_copy_source(member.value) {
+							source = member.value
+							continue
+						}
+					}
+					if source is Call && source.func is Name
+						&& identity_wrappers[source.func.id] && source.args.len == 1
+						&& source.keywords.len == 0 && source.args[0] is Call {
+						source = source.args[0]
+						continue
+					}
+					break
 				}
 				if source is Call && source.func is Name {
 					for i, arg in source.args {
