@@ -15,21 +15,39 @@ fn own() int {
 	return total
 }
 
+fn own_permutations() int {
+	permutations := fn (items []int) [][]int {
+		return [items, py2v_slice_step1(items, ?int(none), ?int(none), -1)]
+	}
+	mut total := 0
+	for perm in permutations([1, 2]) {
+		py2v_old3 := total
+		py2v_aug_result4 := py2v_integer_add1(py2v_old3, perm[0], 'itertools_shadowed.py:22', 'addition')
+		total = py2v_aug_result4
+	}
+	return total
+}
+
 fn library() int {
 	mut total := 0
-	py2v_seq3 := py2v_combinations1([1, 2, 3], 2)
-	for py2v_item4 in py2v_seq3 {
-		if py2v_item4.len != 2 { panic('ValueError: wrong number of values to unpack') }
-		a := py2v_item4[0]
-		b := py2v_item4[1]
-		total = py2v_integer_add1(total, int(py2v_integer_mul1(a, b, 'itertools_shadowed.py:19', 'multiplication')), 'itertools_shadowed.py:19', 'addition')
+	for perm in py2v_permutations1([1, 2]) {
+		py2v_old5 := total
+		py2v_aug_result6 := py2v_integer_add1(py2v_old5, perm[0], 'itertools_shadowed.py:29', 'addition')
+		total = py2v_aug_result6
 	}
-	py2v_seq5 := py2v_product1([[1], [2]], 1)
-	for py2v_item6 in py2v_seq5 {
-		if py2v_item6.len != 2 { panic('ValueError: wrong number of values to unpack') }
-		c := py2v_item6[0]
-		d := py2v_item6[1]
-		total = py2v_integer_add1(total, int(c + d), 'itertools_shadowed.py:21', 'addition')
+	py2v_seq7 := py2v_combinations1([1, 2, 3], 2)
+	for py2v_item8 in py2v_seq7 {
+		if py2v_item8.len != 2 { panic('ValueError: wrong number of values to unpack') }
+		a := py2v_item8[0]
+		b := py2v_item8[1]
+		total = py2v_integer_add1(total, int(py2v_integer_mul1(a, b, 'itertools_shadowed.py:31', 'multiplication')), 'itertools_shadowed.py:31', 'addition')
+	}
+	py2v_seq9 := py2v_product1([[1], [2]], 1)
+	for py2v_item10 in py2v_seq9 {
+		if py2v_item10.len != 2 { panic('ValueError: wrong number of values to unpack') }
+		c := py2v_item10[0]
+		d := py2v_item10[1]
+		total = py2v_integer_add1(total, int(c + d), 'itertools_shadowed.py:33', 'addition')
 	}
 	return total
 }
@@ -47,6 +65,101 @@ fn py2v_integer_add1(a int, b int, site string, operation string) int {
 	min := -max - 1
 	if (b > 0 && a > max - b) || (b < 0 && a < min - b) { py2v_integer_overflow1(site, operation) }
 	return a + b
+}
+
+fn py2v_slice_step1[T](values []T, lower ?int, upper ?int, step int) []T {
+	if step == 0 {
+		panic('ValueError: slice step cannot be zero')
+	}
+	n := values.len
+	min_index := if step < 0 { -1 } else { 0 }
+	max_index := if step < 0 { n - 1 } else { n }
+	mut start := if step < 0 { max_index } else { min_index }
+	mut stop := if step < 0 { min_index } else { max_index }
+	if bound := lower {
+		offset := if bound < 0 { bound + n } else { bound }
+		start = if offset < min_index {
+			min_index
+		} else if offset > max_index {
+			max_index
+		} else {
+			offset
+		}
+	}
+	if bound := upper {
+		offset := if bound < 0 { bound + n } else { bound }
+		stop = if offset < min_index {
+			min_index
+		} else if offset > max_index {
+			max_index
+		} else {
+			offset
+		}
+	}
+	mut result := []T{}
+	for index := start; if step < 0 { index > stop } else { index < stop }; index += step {
+		result << values[index]
+		if (step < 0 && step <= stop - index) || (step > 0 && step >= stop - index) {
+			break
+		}
+	}
+	return result
+}
+
+struct Py2vPermutations1[T] {
+	pool []T
+	r    int
+mut:
+	indices []int
+	cycles  []int
+	started bool
+	done    bool
+}
+
+fn py2v_permutations1[T](items []T, size ...int) Py2vPermutations1[T] {
+	r := if size.len > 0 { size[0] } else { items.len }
+	if r < 0 {
+		panic('ValueError: r must be non-negative')
+	}
+	if i64(r) > i64(9223372036854775807) / i64(sizeof(int)) {
+		panic('MemoryError')
+	}
+	return Py2vPermutations1[T]{
+		pool:    items.clone()
+		r:       r
+		indices: []int{len: items.len, init: index}
+		cycles:  []int{len: r, init: items.len - index}
+		done:    r > items.len
+	}
+}
+
+fn (mut c Py2vPermutations1[T]) next() ?[]T {
+	if c.done {
+		return none
+	}
+	if c.started {
+		n := c.pool.len
+		mut i := c.r - 1
+		for i >= 0 {
+			c.cycles[i]--
+			if c.cycles[i] > 0 {
+				j := n - c.cycles[i]
+				c.indices[i], c.indices[j] = c.indices[j], c.indices[i]
+				break
+			}
+			first := c.indices[i]
+			c.indices.delete(i)
+			c.indices << first
+			c.cycles[i] = n - i
+			i--
+		}
+		if i < 0 {
+			c.done = true
+			return none
+		}
+	}
+	c.started = true
+	return c.indices[..c.r].map(c.pool[it])
 }
 
 struct Py2vCombinations1[T] {
@@ -150,5 +263,5 @@ fn (mut c Py2vProduct1[T]) next() ?[]T {
 }
 
 fn main() {
-	println('${own()} ${library()}')
+	println('${own()} ${own_permutations()} ${library()}')
 }

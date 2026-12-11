@@ -1520,7 +1520,7 @@ fn (mut t VTranspiler) runtime_helper_declaration(kind string) string {
 	if kind.starts_with('integer_') || kind.starts_with('numeric_') {
 		return t.integer_helper_declaration(kind, name)
 	}
-	if kind in ['combinations', 'product'] {
+	if kind in ['permutations', 'combinations', 'product'] {
 		return itertools_helper_declaration(kind, name)
 	}
 	return match kind {
@@ -7931,7 +7931,7 @@ pub fn (mut t VTranspiler) visit_for(node For) string {
 			// binds the element and unpacks by index.
 			mut iter_is_special := false
 			mut iter_is_map_items := false
-			if node.iter is Call {
+			if node.iter is Call && !node.iter.api.starts_with(itertools_api) {
 				call := node.iter as Call
 				if call.func is Name {
 					n := (call.func as Name).id
@@ -7952,7 +7952,8 @@ pub fn (mut t VTranspiler) visit_for(node For) string {
 				seq := t.new_tmp('seq')
 				item := t.new_tmp('item')
 				is_str_seq := t.infer_expr_type(node.iter) == '[]string'
-				buf << '${seq} := ${t.visit_for_iter(node.iter, saved_renames)}'
+				iterable := t.visit_itertools_for_iter(node.iter, saved_renames, mut buf)
+				buf << '${seq} := ${iterable}'
 				buf << 'for ${item} in ${seq} {'
 				if is_str_seq {
 					runes := t.new_tmp('runes')
@@ -8068,7 +8069,7 @@ pub fn (mut t VTranspiler) visit_for(node For) string {
 
 	// Synchronous iteration over a known generator call lowers to the same
 	// goroutine + channel loop as async for, with the channel argument first.
-	if node.iter is Call {
+	if node.iter is Call && !node.iter.api.starts_with(itertools_api) {
 		iter_call := node.iter as Call
 		if sig := t.resolve_generator_signature(*iter_call.func) {
 			if sig.needs_sequential_resume {
@@ -8113,7 +8114,9 @@ pub fn (mut t VTranspiler) visit_for(node For) string {
 
 	// Check for range with step
 	mut for_expr := ''
-	if node.iter is Call {
+	if node.iter is Call && node.iter.api.starts_with(itertools_api) {
+		for_expr = t.visit_itertools_for_iter(node.iter, saved_renames, mut buf)
+	} else if node.iter is Call {
 		call := node.iter as Call
 		if call.func is Name {
 			fname := (call.func as Name).id

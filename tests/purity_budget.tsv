@@ -182,6 +182,7 @@ isinstance_types.v	1
 itertools_basic.v	1
 itertools_combinations_try_refusals.v	1
 itertools_module_stubs.v	1
+itertools_permutations_corpus_refusals.v	2
 itertools_product_mutation.v	1
 itertools_product_try_refusals.v	1
 join_string_iterable.v	9
