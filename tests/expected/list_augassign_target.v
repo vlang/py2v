@@ -25,7 +25,8 @@ fn main_func() {
 	} else {
 		py2v_index3
 	}]
-	py2v_old5.items << replace(rows)
+	py2v_items6 := replace(rows)
+	py2v_old5.items << py2v_items6
 	(*py2v_container2)[if py2v_index3 < 0 { py2v_container2.len + py2v_index3 } else { py2v_index3 }] = py2v_old5
 	println('${a.items.str()} ${rows.items[0].items.str()}')
 }
