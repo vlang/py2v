@@ -1,0 +1,134 @@
+module main
+
+fn (mut t VTranspiler) scalar_tuple_text(expr Expr, code string, shape string) ?string {
+	emitted := t.optional_display_emitted_type(expr)
+	if emitted.starts_with('(') || emitted.contains('pyrt.') || emitted.contains('Any') {
+		return none
+	}
+	// Unlowered generator unpacking still emits a closure over boxed pairs.
+	if expr is Call && expr.args.len == 1 && expr.args[0] is GeneratorExp
+		&& code.starts_with('(fn () [][]Any {') {
+		return none
+	}
+	item := shape.all_after('tuple_')
+	if item == 'float' {
+		t.add_using('strconv')
+		t.runtime_helper('float_text')
+	}
+	if item == 'str' || shape.starts_with('dict_') {
+		t.add_using('strings')
+		t.runtime_helper('tuple_quoted_text')
+	}
+	tuple := t.runtime_helper('${item}_tuple_text')
+	helper := if shape.starts_with('tuple_') { tuple } else { t.runtime_helper(shape) }
+	return '${helper}(${code})'
+}
+
+fn (mut t VTranspiler) tuple_text_declaration(kind string, name string) string {
+	signature, items := match kind {
+		'bool_tuple_text' {
+			'(values []bool)', "items := values.map(if it { 'True' } else { 'False' })"
+		}
+		'runtime_tuple_text' {
+			'[T](values []T)', 'mut items := []string{cap: values.len}\n' +
+				'\tfor item in values {\n\t\titems << pyrt.repr(pyrt.box(item))\n\t}'
+		}
+		else {
+			render := match kind {
+				'float_tuple_text' { '${t.runtime_helper_name('float_text')}(value)' }
+				'str_tuple_text' { '${t.runtime_helper_name('tuple_quoted_text')}(value)' }
+				else { 'value.str()' }
+			}
+			'[T](values T)', 'mut items := []string{cap: values.len}\n' +
+				'\tfor value in values {\n\t\titems << ${render}\n\t}'
+		}
+	}
+	count := if kind == 'int_tuple_text' { 'values' } else { 'items' }
+	return "fn ${name}${signature} string {
+	${items}
+	trailing := if ${count}.len == 1 { ',' } else { '' }
+	return '(' + items.join(', ') + trailing + ')'
+}"
+}
+
+fn (mut t VTranspiler) tuple_container_declaration(kind string, name string) string {
+	tuple := t.runtime_helper_name(kind.all_after('tuple_') + '_tuple_text')
+	keys, before, after := if kind.starts_with('dict_') {
+		'key, value', '{', '}'
+	} else {
+		'value', '[', ']'
+	}
+	key_declaration := if keys.starts_with('key') {
+		quote := t.runtime_helper_name('tuple_quoted_text')
+		'\n\t\tmut label := key.str()\n' +
+			'\t\t\$if K is string { label = ${quote}(key) }\n' +
+			"\t\t\$if K is bool { label = if key { 'True' } else { 'False' } }"
+	} else {
+		''
+	}
+	label := if key_declaration == '' { '' } else { "label + ': ' + " }
+	parameters := if key_declaration == '' { '[T](values T)' } else { '[K, T](values map[K]T)' }
+	return "fn ${name}${parameters} string {
+	mut items := []string{cap: values.len}
+	for ${keys} in values {${key_declaration}
+		items << ${label}${tuple}(value)
+	}
+	return '${before}' + items.join(', ') + '${after}'
+}"
+}
+
+fn tuple_quoted_text_declaration(name string) string {
+	// Reuse the runtime's Unicode data at transpiler build time.
+	source := $embed_file('pyrt/format.v').to_string()
+	ranges := source.all_after('const nonprintable_ranges = [').all_before('\n]').replace('\n\t',
+		'\n\t\t')
+	return 'fn ${name}(value string) string {\n' + r"
+	// vfmt off
+	ranges := [RANGES
+	]!
+	// vfmt on
+	quote := if value.contains(u8(39).ascii_str()) && !value.contains(u8(34).ascii_str()) {
+		u8(34)
+	} else {
+		u8(39)
+	}
+	mut text := strings.new_builder(value.len + 2)
+	text.write_u8(quote)
+	for ch in value.runes() {
+		if ch == rune(quote) {
+			text.write_u8(92)
+			text.write_u8(quote)
+			continue
+		}
+		match ch {
+			`\\` { text.write_string('\\\\') }
+			`\t` { text.write_string('\\t') }
+			`\n` { text.write_string('\\n') }
+			`\r` { text.write_string('\\r') }
+			else {
+				mut low := 0
+				mut high := ranges.len / 2
+				for low < high {
+					mid := (low + high) / 2
+					if int(ch) > ranges[2 * mid + 1] {
+						low = mid + 1
+					} else {
+						high = mid
+					}
+				}
+				if low == ranges.len / 2 || int(ch) < ranges[2 * low] {
+					text.write_rune(ch)
+				} else if ch < 256 {
+					text.write_string('\\x${u32(ch):02x}')
+				} else if ch < 65536 {
+					text.write_string('\\u${u32(ch):04x}')
+				} else {
+					text.write_string('\\U${u32(ch):08x}')
+				}
+			}
+		}
+	}
+	text.write_u8(quote)
+	return text.str()
+}".replace('RANGES', ranges)
+}
