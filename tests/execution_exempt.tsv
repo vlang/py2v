@@ -82,6 +82,7 @@ generics_protocol	does-not-compile	no argument generic function must add concret
 getattr_computed_name	does-not-compile	left operand for `||` is not a boolean
 getattr_setattr	does-not-compile	`c` is immutable, declare it with `mut` to make it mutable
 hello-wuffs	needs-dependency	Imports pytest and py2many.result, which the suite does not install.
+hidden_module_name_computed	does-not-compile	py2v_unsupported_hidden_module_name: N is not a single literal and the parameter n has its V spelling
 independent_dunder_chain	does-not-compile	unknown function: py2v_unsupported_comparison_chain
 inheritance	differs	Line 1: CPython starts a TypeError traceback (Dog() takes no arguments). V prints Buddy.
 int_enum	does-not-compile	unknown function: auto
