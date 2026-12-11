@@ -20,7 +20,7 @@ fn bump() {
 
 fn show() {
 	println('${colors[0]} ${bounds[0]} ${levels[levels.len - 1]} ${firsts} ${seconds} ${grid} ${lates}')
-	println('${py2v_container_text1(flags)} ${quoted} ${rates} ${odds} ${py2v_float_text1(share)} ${py2v_float_text1(inverse_rate)} ${doubled} ${dashes}')
+	println('${py2v_container_text1(flags)} ${quoted} ${py2v_float_tuple_text1(rates)} ${odds} ${py2v_float_text1(share)} ${py2v_float_text1(inverse_rate)} ${doubled} ${dashes}')
 }
 
 fn py2v_distinct1[T](a []T) []T {
@@ -132,6 +132,15 @@ fn py2v_float_text1[T](value T) string {
 	} $else {
 		return value.str()
 	}
+}
+
+fn py2v_float_tuple_text1[T](values T) string {
+	mut items := []string{cap: values.len}
+	for value in values {
+		items << py2v_float_text1(value)
+	}
+	trailing := if items.len == 1 { ',' } else { '' }
+	return '(' + items.join(', ') + trailing + ')'
 }
 
 fn main() {

@@ -89,14 +89,16 @@ class AnalysisContext:
         return "bytes" if held == {"bytes"} else "int_tuple" if int_tuple else "other"
 
     def bool_text(self, node: ast.AST) -> str:
-        """How Python shows a container of bools, by the type the file declares, where V shows
-        `true` and `false`: "list" for lists and dicts of bools and ints, "list_str" with strs
-        among them, "tuple" or "set" for one of bools only; "" for any other value."""
+        """Python text for array-backed tuples and for containers of bools."""
         type_id = getattr(node, "_represented", None)
         if self.facts is None or type_id is None:
             return ""
         types, kinds, pending = self.facts.types, [], [type_id]
         top = types[type_id]
+        if shape := _scalar_tuple_text(types, top):
+            inferred = types[getattr(node, "_type", type_id)]
+            fallback = "" if isinstance(node, ast.Call) else shape
+            return shape if _scalar_tuple_text(types, inferred, fallback) == shape else ""
         if top["k"] in ("tuple", "tuple_of", "set"):
             items = top["elems"] if top["k"] == "tuple" else [top["elem"]]
             if items and all(types[item]["k"] == "bool" for item in items):
@@ -2245,10 +2247,77 @@ def _extract_class_defaults(node: ast.ClassDef, mutable_vars, redefined,
     return defaults
 
 
+def _scalar_tuple_text(types: list, top: dict, fallback: str = "") -> str:
+    """Recognize homogeneous tuples, optionally in a list or as dict values."""
+    if fallback and top["k"] in ("unknown", "never"):
+        return fallback
+    prefix = ""
+    if top["k"] == "list":
+        prefix, top = "list_", types[top["elem"]]
+    elif top["k"] == "dict" and types[top["key"]]["k"] in ("str", "int", "bool"):
+        prefix, top = "dict_", types[top["value"]]
+    alternatives = [types[i] for i in top["members"]] if top["k"] == "union" else [top]
+    kinds = set()
+    for entry in alternatives:
+        if entry["k"] == "tuple":
+            kinds.update(types[i]["k"] for i in entry["elems"])
+        elif entry["k"] == "tuple_of":
+            kinds.add(types[entry["elem"]]["k"])
+        else:
+            return ""
+    if kinds in ({"str"}, {"float"}):
+        return prefix + "tuple_" + next(iter(kinds))
+    if fallback.startswith(prefix + "tuple_") and kinds <= {
+            fallback.removeprefix(prefix + "tuple_"), "unknown", "never"}:
+        return fallback
+    return ""
+
+
+def _mark_tuple_properties(tree: ast.Module, facts: Any) -> None:
+    """A read of a local property in a scalar tuple calls the corresponding V getter."""
+    if facts is None:
+        return
+    properties = {(cls._binding, fn.name)
+                  for cls in ast.walk(tree) if isinstance(cls, ast.ClassDef)
+                  for fn in cls.body if isinstance(fn, ast.FunctionDef)
+                  and len(fn.decorator_list) == 1
+                  and isinstance((dec := fn.decorator_list[0]), ast.Name)
+                  and dec.id == "property" and getattr(dec, "_binding", None) is None}
+    context = AnalysisContext(facts=facts)
+    types = facts.types
+    marked = set()
+    for node in ast.walk(tree):
+        if (not isinstance(node, ast.Tuple) or not isinstance(node.ctx, ast.Load)
+                or context.bool_text(node) not in ("tuple_float", "tuple_str")):
+            continue
+        for item in node.elts:
+            if isinstance(item, ast.Attribute) and not getattr(item, "_api", ""):
+                owner = getattr(item.value, "_represented", None)
+                if (owner is not None and types[owner]["k"] == "instance"
+                        and (types[owner]["class_binding"], item.attr) in properties):
+                    item._api = "__py2v__.tuple_property"
+                    marked.add((types[owner]["class_binding"], item.attr))
+
+    # Once a tuple display needs a property getter, use it for other reads of
+    # that same property too: a bare print must not show its V function value.
+    for item in ast.walk(tree):
+        if not (isinstance(item, ast.Attribute) and isinstance(item.ctx, ast.Load)
+                and not getattr(item, "_api", "")):
+            continue
+        owner = getattr(item.value, "_represented", None)
+        if (owner is not None and types[owner]["k"] == "instance"
+                and (types[owner]["class_binding"], item.attr) in marked):
+            item._api = "__py2v__.tuple_property"
+
+
 def _declared_bool_text(annotation: str) -> str:
     """AnalysisContext.bool_text for a value declared as the type `annotation` names."""
     aliases = {"List": "list", "Dict": "dict", "Tuple": "tuple", "Set": "set"}
     words = [aliases.get(word, word) for word in re.split(r"[\[\], ]+", annotation) if word]
+    if words and words[0] == "tuple":
+        items = set(words[1:]) - {"Ellipsis"}
+        if items in ({"str"}, {"float"}):
+            return "tuple_" + next(iter(items))
     if "bool" not in words:
         return ""
     if words[0] in ("list", "dict") and set(words) <= {"list", "dict", "bool", "int", "str"}:
@@ -12790,7 +12859,11 @@ def _declare_inferred_containers(tree: ast.Module, table: Optional[symbols.Symbo
             key = facts.types[typ["key"]]["k"]
             if key not in ("str", "int"):
                 return stmt
-            text = f"dict[{key}, Any]"
+            shape = _scalar_tuple_text(facts.types, typ)
+            if shape in ("dict_tuple_float", "dict_tuple_str"):
+                text = f"dict[{key}, list[{shape.removeprefix('dict_tuple_')}]]"
+            else:
+                text = f"dict[{key}, Any]"
         if text is None:
             # The elements are not of one known type: runtime values.
             if isinstance(stmt.value, ast.Dict) or (
@@ -13197,6 +13270,7 @@ def _process_source(source: str, file_path: str, project: Optional[ProjectFacts]
                 child._used_as_value = not isinstance(parent, ast.Expr)
 
     _mark_project_class_references(tree, table, project)
+    _mark_tuple_properties(tree, facts)
     _mark_declared_callees(tree, table)
     if table is not None:
         _mark_literal_list_semantics(tree)

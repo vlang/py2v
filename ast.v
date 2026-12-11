@@ -10,8 +10,7 @@ pub:
 	// text_shape tells how Python shows a value V holds as an array, by the type the file
 	// declares: `plain` (lists and dicts), `bytes`, `int_tuple` or `other`.
 	text_shape string
-	// bool_text tells how Python shows a container of bools that V shows with `true`:
-	// `list` (lists and dicts of bools and ints), `list_str` (strs among them), `tuple` or `set`.
+	// bool_text marks array-backed tuples and containers requiring Python's bool spelling.
 	bool_text string
 }
 
@@ -570,7 +569,7 @@ pub mut:
 	decorator_list []Expr
 	loc            Location
 	declarations   map[string]string
-	// The bool_text of each field declared a list, dict, tuple or set of bools.
+	// The Python text shape of each field with a supported container declaration.
 	field_bool_text map[string]string
 	// Unannotated fields written by a non-forwarding initializer whose value
 	// type could not be established before allocating the instance.

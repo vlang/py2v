@@ -257,7 +257,8 @@ fn visit_print(mut t VTranspiler, node Call, args []string) (string, bool) {
 		}
 		// the runtime's generic box takes such a display as a list of the values it compares,
 		// and V holds a tuple or a set of bools as an array, which the list text below would show
-		if t.leads_with_comparison(arg) || arg.loc.bool_text in ['tuple', 'set'] {
+		if t.leads_with_comparison(arg) || arg.loc.bool_text in ['tuple', 'set']
+			|| arg.loc.bool_text.contains('tuple_') {
 			if text := t.bool_container_text(arg, arg_str) {
 				parts << text
 				continue
@@ -602,11 +603,10 @@ fn (mut t VTranspiler) native_scalar_text(expr Expr, code string) ?string {
 	return none
 }
 
-// bool_container_text gives Python's text of a list, dict, tuple or set that holds bools, which
-// V's own text shows as `true` and `false`, by the type the file declares; none for any other value.
+// bool_container_text gives Python text to containers whose V representation spells them differently.
 fn (mut t VTranspiler) bool_container_text(expr Expr, code string) ?string {
 	mut shape, mut typ := expr.loc.bool_text, ''
-	if shape == '' && expr is Attribute {
+	if expr is Attribute && shape == '' {
 		// a field of a class whose instances the inferred types do not follow, as a dataclass's
 		owner := t.optional_display_emitted_type(expr.value).trim_left('&?')
 		shape = t.class_field_bools[owner][expr.attr] or { '' }
@@ -616,13 +616,16 @@ fn (mut t VTranspiler) bool_container_text(expr Expr, code string) ?string {
 		return none
 	}
 	// a NamedTuple's or a dataclass's tuple field is held as runtime values
-	if shape == 'tuple' && expr is Attribute
+	if shape in ['tuple', 'tuple_float', 'tuple_str'] && expr is Attribute
 		&& t.optional_display_emitted_type(expr) == '[]Any' {
 		t.add_using('pyrt')
 		return '${t.runtime_helper('runtime_tuple_text')}(${code})'
 	}
 	if typ == '' {
 		typ = t.infer_expr_type(expr)
+	}
+	if shape.contains('tuple_') {
+		return t.scalar_tuple_text(expr, code, shape)
 	}
 	// a value V holds as a runtime value has the runtime's own text
 	words := typ.split_any('[]&?')

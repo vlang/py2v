@@ -1692,38 +1692,21 @@ fn (mut t VTranspiler) runtime_helper_declaration(kind string) string {
 	}
 }".replace_each(['NAME', name, 'QUOTED', t.runtime_helper_name('quoted_text')])
 		}
-		'runtime_tuple_text' {
-			"fn ${name}[T](values []T) string {
-	mut items := []string{cap: values.len}
-	for item in values {
-		items << pyrt.repr(pyrt.box(item))
-	}
-	trailing := if items.len == 1 { ',' } else { '' }
-	return '(' + items.join(', ') + trailing + ')'
-}"
+		'runtime_tuple_text', 'bool_tuple_text', 'int_tuple_text', 'float_tuple_text',
+		'str_tuple_text' {
+			t.tuple_text_declaration(kind, name)
 		}
-		'bool_tuple_text' {
-			"fn ${name}(values []bool) string {
-	items := values.map(if it { 'True' } else { 'False' })
-	trailing := if items.len == 1 { ',' } else { '' }
-	return '(' + items.join(', ') + trailing + ')'
-}"
+		'list_tuple_float', 'dict_tuple_float', 'list_tuple_str', 'dict_tuple_str' {
+			t.tuple_container_declaration(kind, name)
+		}
+		'tuple_quoted_text' {
+			tuple_quoted_text_declaration(name)
 		}
 		'bool_set_text' {
 			// Python orders a set of bools by their hashes, False before True
 			"fn ${name}(values []bool) string {
 	items := [false, true].filter(it in values).map(if it { 'True' } else { 'False' })
 	return if items.len == 0 { 'set()' } else { '{' + items.join(', ') + '}' }
-}"
-		}
-		'int_tuple_text' {
-			'fn ${name}[T](values T) string {\n' + r"
-	mut items := []string{cap: values.len}
-	for value in values {
-		items << value.str()
-	}
-	trailing := if values.len == 1 { ',' } else { '' }
-	return '(' + items.join(', ') + trailing + ')'
 }"
 		}
 		'tuple_text' {
@@ -14130,6 +14113,9 @@ pub fn (mut t VTranspiler) visit_attribute(node Attribute) string {
 		attr = python_dunder_method_names[attr] or { escape_leading_underscore(attr) }
 	}
 	attr_path := '${value}.${attr}'
+	if node.api == '__py2v__.tuple_property' {
+		return '${attr_path}()'
+	}
 
 	// Try attribute dispatch
 	result, handled := dispatch_attr(mut t, attr_path)
