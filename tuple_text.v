@@ -15,13 +15,86 @@ fn (mut t VTranspiler) scalar_tuple_text(expr Expr, code string, shape string) ?
 		t.add_using('strconv')
 		t.runtime_helper('float_text')
 	}
-	if item == 'str' || shape.starts_with('dict_') {
+	if item in ['str', 'result'] || shape.starts_with('dict_') {
 		t.add_using('strings')
 		t.runtime_helper('tuple_quoted_text')
 	}
-	tuple := t.runtime_helper('${item}_tuple_text')
-	helper := if shape.starts_with('tuple_') { tuple } else { t.runtime_helper(shape) }
+	if item != 'result' {
+		t.runtime_helper('${item}_tuple_text')
+	}
+	helper := if shape.starts_with('tuple_') {
+		t.runtime_helper_name('${item}_tuple_text')
+	} else {
+		t.runtime_helper(shape)
+	}
 	return '${helper}(${code})'
+}
+
+fn (mut t VTranspiler) tuple_format_call(node Call) string {
+	parts := (node.args.last() as List).elts
+	args := node.args[..node.args.len - 1]
+	mut prefix := ['(if true {']
+	mut names := []string{cap: args.len}
+	mut text := []string{}
+	for i, arg in args {
+		if t.is_wide_text_source(arg) {
+			return t.refuse_wide('tuple formatting of wide-derived text is unproven')
+		}
+		name := t.new_tmp('format_arg')
+		names << name
+		value := t.visit_expr(arg)
+		used := node.api == '__py2v__.tuple_percent' || parts.any(it is Constant && it.value is int
+			&& (it.value as int) == i)
+		prefix << if used {
+			'\t${name} := ${value}'
+		} else if arg is Call {
+			// A call can return no V values; run it as a statement.
+			'\t${value}'
+		} else {
+			'\t_ = ${value}'
+		}
+	}
+	if node.api == '__py2v__.tuple_percent' {
+		value := names[0]
+		mut index := 0
+		for part_index, part in parts {
+			piece := (part as Constant).value as string
+			if part_index % 2 == 0 {
+				if piece != '' {
+					text << v_string_literal(piece)
+				}
+			} else if piece == '%%' {
+				text << "'%'"
+			} else {
+				item := '${value}[${index}]'
+				if args[0].loc.bool_text == 'tuple_float' {
+					t.add_using('strconv')
+					text << '${t.runtime_helper('float_text')}(${item})'
+				} else if piece == '%r' {
+					t.add_using('strings')
+					text << '${t.runtime_helper('tuple_quoted_text')}(${item})'
+				} else {
+					text << item
+				}
+				index++
+			}
+		}
+	} else {
+		for part in parts {
+			value := (part as Constant).value
+			if value is int {
+				arg, name := args[value], names[value]
+				text << t.bool_container_text(arg, name) or {
+					t.native_scalar_text(arg, name) or { text_call(name) }
+				}
+			} else if value is string && value != '' {
+				text << v_string_literal(value)
+			}
+		}
+	}
+	prefix << if text.len == 0 { "\t''" } else { '\t' + text.join(' + ') }
+	prefix << "} else { '' })"
+	return prefix.join('\n')
 }
 
 fn (mut t VTranspiler) tuple_text_declaration(kind string, name string) string {
@@ -52,7 +125,12 @@ fn (mut t VTranspiler) tuple_text_declaration(kind string, name string) string {
 }
 
 fn (mut t VTranspiler) tuple_container_declaration(kind string, name string) string {
-	tuple := t.runtime_helper_name(kind.all_after('tuple_') + '_tuple_text')
+	item := kind.all_after('tuple_')
+	tuple := t.runtime_helper_name(if item == 'result' {
+		'tuple_quoted_text'
+	} else {
+		item + '_tuple_text'
+	})
 	keys, before, after := if kind.starts_with('dict_') {
 		'key, value', '{', '}'
 	} else {
