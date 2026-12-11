@@ -1535,6 +1535,19 @@ fn (mut t VTranspiler) runtime_helper_declaration(kind string) string {
 	}
 }'
 		}
+		'math_pow' {
+			// Python's math.pow: C's pow, with ValueError and OverflowError where it raises.
+			'fn ${name}(x f64, y f64) f64 {
+	power := math.pow(x, y)
+	if math.is_finite(x) && math.is_finite(y) && !math.is_finite(power) {
+		if math.is_nan(power) || x == 0 {
+			panic("ValueError: math domain error")
+		}
+		panic("OverflowError: math range error")
+	}
+	return power
+}'
+		}
 		'math_isclose' {
 			'fn ${name}(a f64, b f64, first f64, second f64, absolute_first bool) bool {
 	rel, abs := if absolute_first { second, first } else { first, second }
