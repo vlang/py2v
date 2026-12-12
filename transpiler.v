@@ -11692,7 +11692,12 @@ pub fn (mut t VTranspiler) visit_compare(node Compare) string {
 	op := op_to_symbol(get_cmp_op_type(node.ops[0]))
 	mut right := t.visit_expr_at(node.comparators[0], sink, '')
 	if node.ops[0] is Eq || node.ops[0] is NotEq {
-		if equal := t.boxed_equality(left, right, t.comparison_type(node.left), t.comparison_type(node.comparators[0])) {
+		mut at, mut bt := t.comparison_type(node.left), t.comparison_type(node.comparators[0])
+		if at == '' && bt == '' && t.class_equality[t.infer_expr_type(node.left)].starts_with('py2v_') {
+			// V can compare two instances field by field instead of calling their `==`
+			at, bt = t.infer_expr_type(node.left), t.infer_expr_type(node.comparators[0])
+		}
+		if equal := t.boxed_equality(left, right, at, bt) {
 			return if op == '!=' { '!${equal}' } else { equal }
 		}
 	}
