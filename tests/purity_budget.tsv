@@ -80,7 +80,7 @@ dyn_attr_review_floordiv.v	3
 dyn_attr_review_format_spec.v	2
 dyn_attr_review_str_shadow.v	2
 dyn_sink_key.v	10
-dyn_sink_param.v	11
+dyn_sink_param.v	9
 dyn_sink_tuple_dict_value.v	5
 dyn_sink_tuple_equality.v	3
 dyn_sink_tuple_list_copy.v	3
@@ -136,7 +136,7 @@ hello-wuffs.v	2
 independent_dunder_chain.v	1
 infer_ops.v	1
 int_base.v	1
-int_eq_boxed_array_count.v	3
+int_eq_boxed_array_count.v	4
 int_eq_boxed_array_equality.v	4
 int_eq_boxed_array_index.v	4
 int_eq_boxed_array_membership.v	5
@@ -190,7 +190,7 @@ itertools_product_try_refusals.v	1
 join_string_iterable.v	9
 join_string_iterable_runtime.v	3
 json_runtime.v	3
-json_runtime_options.v	10
+json_runtime_options.v	11
 keyerror_defaultdict.v	3
 keyerror_present.v	8
 keyerror_read.v	36

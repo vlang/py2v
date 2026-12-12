@@ -66,16 +66,14 @@ fn main() {
 		'a': pyrt.list_ref[int]([1, 2])
 	}
 	mut a3 := d3[py2v_map_key1(d3, 'a')]
-	println((py2v_list_pop1[int](mut a3.items, 0)).str() + ' ' + (if 1 == 1 {
-		'True'
-	} else {
-		'False'
-	}).str())
+	println([(py2v_list_pop1[int](mut a3.items, 0)).str(),
+		(if 1 == 1 { 'True' } else { 'False' }).str()].join(' '))
 	d4 := {
 		'a': pyrt.list_ref[int]([1, 2])
 	}
 	mut a4 := d4[py2v_map_key1(d4, 'a')]
-	println((py2v_list_pop1[int](mut a4.items, 0)).str() + ' ' + ((d4['b'] or { pyrt.list_ref[int]([]int{}) }).items.str()).str())
+	println([(py2v_list_pop1[int](mut a4.items, 0)).str(),
+		((d4['b'] or { pyrt.list_ref[int]([]int{}) }).items.str()).str()].join(' '))
 	d5 := {
 		'a': pyrt.list_ref[int]([1, 2])
 	}
@@ -90,9 +88,9 @@ fn main() {
 		'a': pyrt.list_ref[int]([1, 2])
 	}
 	mut a7 := d7[py2v_map_key1(d7, 'a')]
-	println((py2v_list_pop1[int](mut a7.items, 0)).str() + ' ' + (map[string]Any{
+	println([(py2v_list_pop1[int](mut a7.items, 0)).str(), (map[string]Any{
 		'a': 1
-	}.len).str())
+	}.len).str()].join(' '))
 	d8 := {
 		'a': pyrt.list_ref[int]([1, 2])
 	}

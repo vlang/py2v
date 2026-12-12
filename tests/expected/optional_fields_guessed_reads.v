@@ -200,14 +200,14 @@ fn py2v_optional_repr1[T](value T) string {
 
 fn main() {
 	mut chain := py2v_new_chain()
-	println((describe(chain.head)).str() + ' ' + (total(chain.head)).str() + ' ' + (if chain.first() == none {
-		'True'
-	} else {
-		'False'
-	}).str() + ' ' + (if py2v_absent1(chain.head) { 'True' } else { 'False' }).str())
+	println([(describe(chain.head)).str(), (total(chain.head)).str(),
+		(if chain.first() == none { 'True' } else { 'False' }).str(),
+		(if py2v_absent1(chain.head) { 'True' } else { 'False' }).str()].join(' '))
 	chain.add(1)
 	chain.add(2)
-	println((describe(chain.head)).str() + ' ' + (total(chain.first())).str() + ' ' + (py2v_optional_text1(py2v_some1(chain.head, 'next').next)).str() + ' ' + (py2v_optional_text1(chain.head)).str())
+	println([(describe(chain.head)).str(), (total(chain.first())).str(),
+		(py2v_optional_text1(py2v_some1(chain.head, 'next').next)).str(),
+		(py2v_optional_text1(chain.head)).str()].join(' '))
 	held := [chain.head, py2v_some1(chain.head, 'next').next,
 		py2v_some1(py2v_some1(chain.head, 'next').next, 'next').next]
 	println((py2v_optional_text1(held)).str() + ' ' + (if py2v_same1(held[0], chain.head) {
@@ -221,11 +221,9 @@ fn main() {
 	}).str() + ' ' + (if held[2] == none { 'True' } else { 'False' }).str())
 	last := py2v_some1(chain.head, 'next').next
 	chain.clear()
-	println((describe(chain.head)).str() + ' ' + (if chain.head == none { 'True' } else { 'False' }).str() + ' ' + (if chain.first() == none {
-		'True'
-	} else {
-		'False'
-	}).str() + ' ' + (py2v_optional_text1(last)).str() + ' ' + (py2v_optional_text1(py2v_some1(last, 'next').next)).str())
+	println([(describe(chain.head)).str(), (if chain.head == none { 'True' } else { 'False' }).str(),
+		(if chain.first() == none { 'True' } else { 'False' }).str(),
+		(py2v_optional_text1(last)).str(), (py2v_optional_text1(py2v_some1(last, 'next').next)).str()].join(' '))
 	chain.add(5)
 	println((py2v_optional_text1(chain.head)).str() + ' ' + (if py2v_absent1(py2v_some1(chain.head, 'next').next) {
 		'True'
@@ -233,5 +231,7 @@ fn main() {
 		'False'
 	}).str() + ' ' + (if py2v_same1(chain.head, last) { 'True' } else { 'False' }).str() + ' ' + (describe(chain.first())).str())
 	built := build(3)
-	println((py2v_optional_text1(built)).str() + ' ' + (py2v_optional_text1(py2v_some1(built, 'next').next)).str() + ' ' + (total(built)).str() + ' ' + (describe(built)).str() + ' ' + (py2v_optional_text1(build(0))).str() + ' ' + (describe(build(0))).str())
+	println([(py2v_optional_text1(built)).str(),
+		(py2v_optional_text1(py2v_some1(built, 'next').next)).str(), (total(built)).str(),
+		(describe(built)).str(), (py2v_optional_text1(build(0))).str(), (describe(build(0))).str()].join(' '))
 }

@@ -13,14 +13,9 @@ fn same(a Any, b Any) bool {
 }
 
 fn main() {
-	println((if same(dyn(1), 1) { 'True' } else { 'False' }).str() + ' ' + (if same(dyn(1), true) {
-		'True'
-	} else {
-		'False'
-	}).str() + ' ' + (if same(dyn(1), 1.0) { 'True' } else { 'False' }).str())
-	println((if same(dyn(-5), -5) { 'True' } else { 'False' }).str() + ' ' + (if same(dyn(256), 256) {
-		'True'
-	} else {
-		'False'
-	}).str())
+	println([(if same(dyn(1), 1) { 'True' } else { 'False' }).str(),
+		(if same(dyn(1), true) { 'True' } else { 'False' }).str(),
+		(if same(dyn(1), 1.0) { 'True' } else { 'False' }).str()].join(' '))
+	println([(if same(dyn(-5), -5) { 'True' } else { 'False' }).str(),
+		(if same(dyn(256), 256) { 'True' } else { 'False' }).str()].join(' '))
 }

@@ -7,7 +7,7 @@ import pyrt
 fn stamp_py() !string {
 	start := datetime.new_datetime(2024, 1, 31, hour: 12, minute: 30, tzinfo: datetime.utc)!
 	plain := datetime.new_datetime(2023, 12, 25)!
-	return start.isoformat() + ' ' + plain.isoformat()
+	return [start.isoformat() + ' ', plain.isoformat()].join('')
 }
 
 fn age_seconds_py() !f64 {

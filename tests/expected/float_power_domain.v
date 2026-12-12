@@ -259,11 +259,22 @@ fn py2v_float_text1[T](value T) string {
 }
 
 fn main() {
-	println((py2v_float_text1(power(2.0, 10.0))).str() + ' ' + (py2v_float_text1(power(-2.0, 3.0))).str() + ' ' + (py2v_float_text1(power(0.0, 0.0))).str() + ' ' + (py2v_float_text1(power('nan'.f64(), 0.0))).str() + ' ' + (py2v_float_text1(power(1.0, 'nan'.f64()))).str())
-	println((py2v_float_text1(power(-1.0, 'inf'.f64()))).str() + ' ' + (py2v_float_text1(power(0.0, '-inf'.f64()))).str() + ' ' + (py2v_float_text1(power(0.0, 'inf'.f64()))).str() + ' ' + (py2v_float_text1(power(1e-200, 2.0))).str())
+	println([(py2v_float_text1(power(2.0, 10.0))).str(), (py2v_float_text1(power(-2.0, 3.0))).str(),
+		(py2v_float_text1(power(0.0, 0.0))).str(), (py2v_float_text1(power('nan'.f64(), 0.0))).str(),
+		(py2v_float_text1(power(1.0, 'nan'.f64()))).str()].join(' '))
+	println([(py2v_float_text1(power(-1.0, 'inf'.f64()))).str(),
+		(py2v_float_text1(power(0.0, '-inf'.f64()))).str(),
+		(py2v_float_text1(power(0.0, 'inf'.f64()))).str(),
+		(py2v_float_text1(power(1e-200, 2.0))).str()].join(' '))
 	println('${py2v_float_text1(power(-0.0, 3.0))} ${py2v_float_text1(power(-0.0, 2.5))} ${py2v_float_text1(power(-0.0, 0.5))} ${py2v_float_text1(power(0.0, 3.0))} ${py2v_float_text1(power(0.5, 1e+10))} ${py2v_float_text1(power(-0.5, 1e+10))}')
-	println((py2v_float_text1(power('-inf'.f64(), 3.0))).str() + ' ' + (py2v_float_text1(power('-inf'.f64(), -3.0))).str() + ' ' + (py2v_float_text1(power('inf'.f64(), 0.5))).str() + ' ' + (py2v_float_text1(power('-inf'.f64(), 2.5))).str())
-	println((py2v_float_text1(power(10.0, 308.0))).str() + ' ' + (py2v_float_text1(power(2.0, -1074.0))).str() + ' ' + (py2v_float_text1(power('nan'.f64(), 2.0))).str() + ' ' + (py2v_float_text1(power(-1.0, 'nan'.f64()))).str())
+	println([(py2v_float_text1(power('-inf'.f64(), 3.0))).str(),
+		(py2v_float_text1(power('-inf'.f64(), -3.0))).str(),
+		(py2v_float_text1(power('inf'.f64(), 0.5))).str(),
+		(py2v_float_text1(power('-inf'.f64(), 2.5))).str()].join(' '))
+	println([(py2v_float_text1(power(10.0, 308.0))).str(),
+		(py2v_float_text1(power(2.0, -1074.0))).str(),
+		(py2v_float_text1(power('nan'.f64(), 2.0))).str(),
+		(py2v_float_text1(power(-1.0, 'nan'.f64()))).str()].join(' '))
 	println('${py2v_float_text1(mixed(2, 0.5))} ${py2v_float_text1(mixed(-2, 2.0))} ${py2v_float_text1(inverse(4))} ${py2v_float_text1(inverse(-2))} ${py2v_float_text1(builtin(2.0, 3))} ${py2v_float_text1(builtin(2.0, -2))}')
 	println('${math.pow(f64(2), f64(-1))} ${math.pow(f64(10), f64(-2))} ${py2v_float_text1(math.pow(2.0, 0.5))} ${math.pow(-2.0, 3)} ${py2v_float_text1(math.pow(0.0, 2))} ${py2v_float_text1(math.pow(f64(4), f64(-1)))}')
 	println('${grow(2.0, 3.0)} ${squares([1.5, -2.0])} ${label(2.0)} ${py2v_float_text1(scaled(3.0, 2.0))} ${py2v_float_text1(scaled(4.0, 0.5))}')

@@ -325,15 +325,10 @@ fn py2v_format_nested_text1[T](value T, width int, align string) string {
 fn main() {
 	width := 6
 	println('${binary_pair(5, 32)} ${py2v_bit_length1(0)} ${py2v_bit_length1(-37)}')
-	println((if integral(2.0) { 'True' } else { 'False' }).str() + ' ' + (if integral(2.25) {
-		'True'
-	} else {
-		'False'
-	}).str() + ' ' + (if integral(math.inf(1)) { 'True' } else { 'False' }).str() + ' ' + (if integral(math.nan()) {
-		'True'
-	} else {
-		'False'
-	}).str())
+	println([(if integral(2.0) { 'True' } else { 'False' }).str(),
+		(if integral(2.25) { 'True' } else { 'False' }).str(),
+		(if integral(math.inf(1)) { 'True' } else { 'False' }).str(),
+		(if integral(math.nan()) { 'True' } else { 'False' }).str()].join(' '))
 	println('${py2v_format_nested_float1(3.14159, py2v_format_nested_size1(2), 'f')}')
 	println('${py2v_format_nested_text1('ab', py2v_format_nested_size1(width), '>')}|')
 }

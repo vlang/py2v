@@ -34,11 +34,7 @@ fn main() {
 	originals := ['a']
 	args := py2v_new_args()
 	selected := args.only || originals.filter(py2v_unsupported_getattr_by_computed_name(args, '${it}_bin'))
-	println((args.a_bin).str() + ' ' + (if (typeof(args.only).name != '') {
-		'True'
-	} else {
-		'False'
-	}).str())
+	println([(args.a_bin).str(), (if (typeof(args.only).name != '') { 'True' } else { 'False' }).str()].join(' '))
 	name := 'a_bin'
 	py2v_unsupported_setattr_by_computed_name(args, name, 'y')
 	println(py2v_unsupported_getattr_by_computed_name(args, name, none))

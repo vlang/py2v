@@ -44,7 +44,7 @@ fn (self Walker) keys(node ?&Tree) string {
 	if node == none {
 		return ''
 	}
-	return self.keys(node.left) + (node.key).str() + self.keys(node.right)
+	return [[self.keys(node.left), (node.key).str()].join(''), self.keys(node.right)].join('')
 }
 
 pub fn py2v_new_walker(root &Tree) Walker {
@@ -69,11 +69,12 @@ fn main_func() {
 	}).str() + ' ' + (if py2v_same1(walker.root, root) { 'True' } else { 'False' }).str())
 	leaf.key = 0
 	py2v_some1(root.right, 'left').left = py2v_new_tree(5, none, none)
-	println((walker.keys(walker.root)).str() + ' ' + (if py2v_some1(py2v_some1(root.left, 'right').right, 'right').right == none {
-		'True'
-	} else {
-		'False'
-	}).str())
+	println([(walker.keys(walker.root)).str(),
+		(if py2v_some1(py2v_some1(root.left, 'right').right, 'right').right == none {
+			'True'
+		} else {
+			'False'
+		}).str()].join(' '))
 	walker.root = root.right
 	println('${walker.keys(walker.root)} ${walker.depth(walker.root)}')
 }

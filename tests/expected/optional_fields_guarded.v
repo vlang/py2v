@@ -112,5 +112,5 @@ fn main() {
 	py2v_some1(head.next, 'next').next = py2v_new_node(3)
 	println(total(mut head))
 	println((py2v_some1(head.left, 'val').val).str() + ' ' + (py2v_some1(py2v_some1(head.next, 'left').left, 'val').val).str())
-	println((drain(mut head)).str() + ' ' + (if py2v_absent1(head.next) { 'True' } else { 'False' }).str())
+	println([(drain(mut head)).str(), (if py2v_absent1(head.next) { 'True' } else { 'False' }).str()].join(' '))
 }

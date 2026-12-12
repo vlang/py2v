@@ -126,11 +126,11 @@ fn main() {
 		length:    2
 		indicator: 'c'
 	}
-	println((token.py2v_dunder_repr()).str() + ' ' + (token.str()).str() + ' ' + ([Token{
+	println([(token.py2v_dunder_repr()).str(), (token.str()).str(), ([Token{
 		offset:    3
 		length:    4
 		indicator: 'd'
-	}]).str())
+	}]).str()].join(' '))
 	println('${py2v_new_both(3).py2v_dunder_repr()} ${py2v_new_both(3)}')
 	println(((Station{
 		gas_quantity: 5

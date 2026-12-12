@@ -241,7 +241,10 @@ fn py2v_float_text1[T](value T) string {
 
 fn main() {
 	println((py2v_float_text1(power(2.0, 0.5))).str() + ' ' + (py2v_float_text1(power('nan'.f64(), 0.0))).str() + ' ' + (py2v_float_text1(power(1.0, 'nan'.f64()))).str() + ' ' + (py2v_float_text1(power(-1.0, 'inf'.f64()))).str())
-	println((py2v_float_text1(power(0.0, '-inf'.f64()))).str() + ' ' + (py2v_float_text1(power('-inf'.f64(), 3.0))).str() + ' ' + (py2v_float_text1(power('-inf'.f64(), -3.0))).str() + ' ' + (py2v_float_text1(power('inf'.f64(), -0.5))).str())
+	println([(py2v_float_text1(power(0.0, '-inf'.f64()))).str(),
+		(py2v_float_text1(power('-inf'.f64(), 3.0))).str(),
+		(py2v_float_text1(power('-inf'.f64(), -3.0))).str(),
+		(py2v_float_text1(power('inf'.f64(), -0.5))).str()].join(' '))
 	println('${py2v_float_text1(power(-0.0, 3.0))} ${py2v_float_text1(power(1e-200, 2.0))} ${py2v_float_text1(power(0.5, 1e+10))} ${py2v_float_text1(power(-2.0, 3.0))} ${py2v_float_text1(power(0.0, 0.0))} ${py2v_float_text1(power(10.0, 308.0))}')
 	println('${py2v_float_text1(mixed(2, 3))} ${py2v_float_text1(mixed(2, -1))} ${py2v_float_text1(py2v_math_pow1(-8.0, 3))} ${roots([
 		4.0,

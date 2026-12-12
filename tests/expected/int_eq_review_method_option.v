@@ -20,11 +20,8 @@ fn (self Dyn) fetch() Any {
 
 fn main() {
 	t := Typed{}
-	println((if t.fetch() == none { 'True' } else { 'False' }).str() + ' ' + (if t.fetch() == none {
-		'True'
-	} else {
-		'False'
-	}).str())
+	println([(if t.fetch() == none { 'True' } else { 'False' }).str(),
+		(if t.fetch() == none { 'True' } else { 'False' }).str()].join(' '))
 	got := t.fetch()
 	println((if got == none { 'True' } else { 'False' }).str() + ' ' + (if got == none {
 		'True'

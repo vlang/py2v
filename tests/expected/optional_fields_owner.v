@@ -86,11 +86,12 @@ fn main_func() {
 	mut second := build(4)
 	println('${second.size} ${second.pop()} ${second.peek()} ${total(second)}')
 	println('${first.size} ${first.pop()} ${first.pop()} ${total(first)}')
-	println((build(2).peek()).str() + ' ' + (py2v_some1(py2v_some1(first.top, 'next').next, 'x').x).str() + ' ' + (if py2v_absent1(py2v_some1(py2v_some1(first.top, 'next').next, 'next').next) {
-		'True'
-	} else {
-		'False'
-	}).str())
+	println([(build(2).peek()).str(), (py2v_some1(py2v_some1(first.top, 'next').next, 'x').x).str(),
+		(if py2v_absent1(py2v_some1(py2v_some1(first.top, 'next').next, 'next').next) {
+			'True'
+		} else {
+			'False'
+		}).str()].join(' '))
 }
 
 fn py2v_some1[T](value ?&T, attr string) &T {

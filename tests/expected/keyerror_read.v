@@ -336,7 +336,9 @@ fn main() {
 			pyrt.fail(py2v_raised_2)
 		}
 	}
-	println((guarded(d, 'a')).str() + ' ' + (guarded(d, 'b')).str() + ' ' + (twice(py2v_map_get1[string, int](d, 'a'))).str() + ' ' + (py2v_map_get1[string, int](nested[py2v_map_key1(nested, 'a')], 'b')).str())
+	println([(guarded(d, 'a')).str(), (guarded(d, 'b')).str(),
+		(twice(py2v_map_get1[string, int](d, 'a'))).str(),
+		(py2v_map_get1[string, int](nested[py2v_map_key1(nested, 'a')], 'b')).str()].join(' '))
 	println((code('a')).str() + ' ' + (code('b')).str())
 	mut py2v_err_1 := ?IError(none)
 	py2v_try_1: for {

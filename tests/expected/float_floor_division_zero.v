@@ -273,7 +273,10 @@ fn py2v_float_text1[T](value T) string {
 
 fn main() {
 	println('${py2v_float_text1(floored(7.0, 2.0))} ${py2v_float_text1(floored(-7.0, 2.0))} ${py2v_float_text1(floored(7.0, -2.0))} ${py2v_float_text1(floored(1.0, 0.1))} ${py2v_float_text1(floored(0.3, 0.1))}')
-	println((py2v_float_text1(floored(-0.0, 3.0))).str() + ' ' + (py2v_float_text1(floored(0.0, -3.0))).str() + ' ' + (py2v_float_text1(floored(5.0, 'inf'.f64()))).str() + ' ' + (py2v_float_text1(floored(-5.0, 'inf'.f64()))).str())
+	println([(py2v_float_text1(floored(-0.0, 3.0))).str(),
+		(py2v_float_text1(floored(0.0, -3.0))).str(),
+		(py2v_float_text1(floored(5.0, 'inf'.f64()))).str(),
+		(py2v_float_text1(floored(-5.0, 'inf'.f64()))).str()].join(' '))
 	println((py2v_float_text1(floored('inf'.f64(), 3.0))).str() + ' ' + (py2v_float_text1(floored('nan'.f64(), 2.0))).str() + ' ' + (py2v_float_text1(floored(-1e-308, 1e+308))).str())
 	println('${py2v_float_text1(mixed(7, 2.0))} ${py2v_float_text1(scaled(7.5, 2))} ${py2v_float_text1(scaled(-7.5, 2))} ${py2v_float_text1(remainder(-7.5, 2.0))} ${py2v_float_text1(remainder(7.5, -2.0))}')
 	println('${py2v_float_text1(guarded(1.0, 0.0))} ${py2v_float_text1(guarded(9.0, 4.0))} ${buckets([

@@ -13,15 +13,9 @@ fn within_limits(nums []int) int {
 }
 
 fn main_func() {
-	println((within_limits([3, 1, 2])).str() + ' ' + (if 5 == i64(9223372036854775807) {
-		'True'
-	} else {
-		'False'
-	}).str() + ' ' + (if i64(9223372036854775807) > i64(4611686018427387904) {
-		'True'
-	} else {
-		'False'
-	}).str())
+	println([(within_limits([3, 1, 2])).str(),
+		(if 5 == i64(9223372036854775807) { 'True' } else { 'False' }).str(),
+		(if i64(9223372036854775807) > i64(4611686018427387904) { 'True' } else { 'False' }).str()].join(' '))
 	println((if int(9223372036854775806) > 0 { 'True' } else { 'False' }).str() + ' ' + (if -i64(9223372036854775807) < 0 {
 		'True'
 	} else {

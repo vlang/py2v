@@ -95,15 +95,9 @@ fn main_func() {
 		}).str() + ' ')
 	}
 	println('')
-	println((if first.same_as(second) { 'True' } else { 'False' }).str() + ' ' + (if first.same_as(nodes[2]) {
-		'True'
-	} else {
-		'False'
-	}).str() + ' ' + (if py2v_some1(first.next, 'follows').follows(second) {
-		'True'
-	} else {
-		'False'
-	}).str())
+	println([(if first.same_as(second) { 'True' } else { 'False' }).str(),
+		(if first.same_as(nodes[2]) { 'True' } else { 'False' }).str(),
+		(if py2v_some1(first.next, 'follows').follows(second) { 'True' } else { 'False' }).str()].join(' '))
 	println((if &Item{
 		value: 1
 	} == &Item{

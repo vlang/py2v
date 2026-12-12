@@ -123,11 +123,13 @@ pub fn py2v_new_queue() Queue {
 
 fn main_func() {
 	mut stack := py2v_new_stack()
-	println((if py2v_absent1(stack.top) { 'True' } else { 'False' }).str() + ' ' + (stack.size).str() + ' ' + (stack.total()).str() + ' ' + (py2v_optional_text1(stack.top)).str())
+	println([(if py2v_absent1(stack.top) { 'True' } else { 'False' }).str(), (stack.size).str(),
+		(stack.total()).str(), (py2v_optional_text1(stack.top)).str()].join(' '))
 	for i in int(0) .. int(4) {
 		stack.push(i * 10)
 	}
-	println((stack.peek()).str() + ' ' + (stack.total()).str() + ' ' + (stack.size).str() + ' ' + (py2v_some1(py2v_some1(stack.top, 'next').next, 'value').value).str())
+	println([(stack.peek()).str(), (stack.total()).str(), (stack.size).str(),
+		(py2v_some1(py2v_some1(stack.top, 'next').next, 'value').value).str()].join(' '))
 	mut first := stack.top
 	println((if py2v_same1(first, stack.top) { 'True' } else { 'False' }).str() + ' ' + (if py2v_same1(py2v_some1(first, 'next').next, py2v_some1(stack.top, 'next').next) {
 		'True'
@@ -148,33 +150,28 @@ fn main_func() {
 		'False'
 	}).str() + ' ' + (if !py2v_same1(first, stack.top) { 'True' } else { 'False' }).str())
 	println((py2v_optional_text1(stack.top)).str() + ' ' + (py2v_optional_text1(py2v_some1(first, 'next').next)).str() + ' ' + ('<${py2v_optional_text1(py2v_some1(py2v_some1(first, 'next').next, 'next').next)}>').str() + ' ' + (py2v_optional_text1(first)).str())
-	println((stack.pop()).str() + ' ' + (stack.pop()).str() + ' ' + (stack.peek()).str() + ' ' + (if py2v_some1(py2v_some1(stack.top, 'next').next, 'next').next == none {
-		'True'
-	} else {
-		'False'
-	}).str())
+	println([(stack.pop()).str(), (stack.pop()).str(), (stack.peek()).str(),
+		(if py2v_some1(py2v_some1(stack.top, 'next').next, 'next').next == none {
+			'True'
+		} else {
+			'False'
+		}).str()].join(' '))
 	py2v_some1(first, 'value').value = 99
-	println((stack.total()).str() + ' ' + (py2v_some1(py2v_some1(first, 'next').next, 'value').value).str() + ' ' + (py2v_optional_text1(py2v_some1(first, 'next').next)).str())
-	println((stack.pop()).str() + ' ' + (stack.pop()).str() + ' ' + (if py2v_absent1(stack.top) {
-		'True'
-	} else {
-		'False'
-	}).str() + ' ' + (stack.size).str())
+	println([(stack.total()).str(), (py2v_some1(py2v_some1(first, 'next').next, 'value').value).str(),
+		(py2v_optional_text1(py2v_some1(first, 'next').next)).str()].join(' '))
+	println([(stack.pop()).str(), (stack.pop()).str(),
+		(if py2v_absent1(stack.top) { 'True' } else { 'False' }).str(), (stack.size).str()].join(' '))
 	mut queue := py2v_new_queue()
 	for word in ['a', 'b', 'c'] {
 		queue.put(word.len_utf8() + queue.size())
 	}
-	println((queue.get()).str() + ' ' + (queue.get()).str() + ' ' + (if py2v_same1(queue.front, queue.back) {
-		'True'
-	} else {
-		'False'
-	}).str() + ' ' + (if py2v_some1(queue.back, 'next').next == none { 'True' } else { 'False' }).str())
+	println([(queue.get()).str(), (queue.get()).str(),
+		(if py2v_same1(queue.front, queue.back) { 'True' } else { 'False' }).str(),
+		(if py2v_some1(queue.back, 'next').next == none { 'True' } else { 'False' }).str()].join(' '))
 	println((if py2v_same1(queue.front, queue.back) { 'True' } else { 'False' }).str() + ' ' + (py2v_optional_text1(queue.front)).str())
-	println((queue.get()).str() + ' ' + (if py2v_absent1(queue.front) { 'True' } else { 'False' }).str() + ' ' + (if py2v_absent1(queue.back) {
-		'True'
-	} else {
-		'False'
-	}).str() + ' ' + (if py2v_same1(queue.front, queue.back) { 'True' } else { 'False' }).str())
+	println([(queue.get()).str(), (if py2v_absent1(queue.front) { 'True' } else { 'False' }).str(),
+		(if py2v_absent1(queue.back) { 'True' } else { 'False' }).str(),
+		(if py2v_same1(queue.front, queue.back) { 'True' } else { 'False' }).str()].join(' '))
 }
 
 fn py2v_some1[T](value ?&T, attr string) &T {

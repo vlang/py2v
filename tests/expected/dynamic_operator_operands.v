@@ -49,14 +49,10 @@ fn minimum(items []Any, last int) Any {
 }
 
 fn main() {
-	println((if has_small_value([3, 0.5].map(Any(it))) { 'True' } else { 'False' }).str() + ' ' + (if has_small_value([
-		3,
-		2.5,
-	].map(Any(it))) {
-		'True'
-	} else {
-		'False'
-	}).str())
+	println([
+		(if has_small_value([3, 0.5].map(Any(it))) { 'True' } else { 'False' }).str(),
+		(if has_small_value([3, 2.5].map(Any(it))) { 'True' } else { 'False' }).str(),
+	].join(' '))
 	println(if minimum([2, 1, 3].map(Any(it)), 2) == minimum([1].map(Any(it)), 0) {
 		'True'
 	} else {

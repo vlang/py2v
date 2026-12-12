@@ -23,5 +23,8 @@ pub fn py2v_new_log() Log {
 fn main() {
 	xs := [1, 2]
 	mut log := py2v_new_log()
-	println((py2v_unsupported_nested_comprehension('an enclosed comprehension reads this loop name, which needs one loop over an array, an element of a known type and no call changing a captured value or returning an error')).str() + ' ' + (log.seen).str())
+	println([
+		(py2v_unsupported_nested_comprehension('an enclosed comprehension reads this loop name, which needs one loop over an array, an element of a known type and no call changing a captured value or returning an error')).str(),
+		(log.seen).str(),
+	].join(' '))
 }

@@ -29,14 +29,13 @@ fn main_func_py() ! {
 		println(('hello').str() + ' ' + (args.get_str('name')!).str())
 	}
 	if args.get_bool('verbose')! {
-		println(('mode').str() + ' ' + (args.get_str('mode')!).str() + ' ' + ('tags').str() + ' ' + (args.get_strings('tag')!).str())
+		println([('mode').str(), (args.get_str('mode')!).str(), ('tags').str(),
+			(args.get_strings('tag')!).str()].join(' '))
 	}
 	other := parser.parse_args(['x'])!
-	println((int(other.get_int('count')!)).str() + ' ' + (if other.get_bool('verbose')! {
-		'True'
-	} else {
-		'False'
-	}).str() + ' ' + (other.get_str('mode')!).str() + ' ' + (other.get_strings('tag')!).str())
+	println([(int(other.get_int('count')!)).str(),
+		(if other.get_bool('verbose')! { 'True' } else { 'False' }).str(),
+		(other.get_str('mode')!).str(), (other.get_strings('tag')!).str()].join(' '))
 }
 
 fn py2v_entry1() ! {

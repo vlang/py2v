@@ -89,5 +89,5 @@ fn main() {
 	println(Sq.make(5).area())
 	b := py2v_new_big(2)
 	println('${b.area()} ${b.twice()} ${total(b)}')
-	println(([s.area(), b.area()]).str() + ' ' + (if s.area() == 16 { 'True' } else { 'False' }).str())
+	println([([s.area(), b.area()]).str(), (if s.area() == 16 { 'True' } else { 'False' }).str()].join(' '))
 }

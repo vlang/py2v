@@ -9,7 +9,10 @@ fn dyn(x Any) Any {
 }
 
 fn search(values []Any) {
-	println((pyrt.to_int(pyrt.call_method(pyrt.box(values), 'count', [pyrt.box(5)]) or { pyrt.fail(err) })).str() + ' ' + (pyrt.to_int(pyrt.call_method(pyrt.box(values), 'count', [pyrt.box(99)]) or { pyrt.fail(err) })).str())
+	println([
+		(pyrt.to_int(pyrt.call_method(pyrt.box(values), 'count', [pyrt.box(5)]) or { pyrt.fail(err) })).str(),
+		(pyrt.to_int(pyrt.call_method(pyrt.box(values), 'count', [pyrt.box(99)]) or { pyrt.fail(err) })).str(),
+	].join(' '))
 }
 
 fn main() {

@@ -96,18 +96,18 @@ fn main() {
 		println(n)
 	}
 	println(joined(values, [9, 8]))
-	println(arrays.append[int](tail(values), [0]).sorted().str() + ' ' + (arrays.max(arrays.append[int](values[1..], [7])) or { panic('!') }).str() + ' ' + (arrays.min(arrays.append[int]([5], tail(values))) or { panic('!') }).str())
+	println([arrays.append[int](tail(values), [0]).sorted().str(),
+		(arrays.max(arrays.append[int](values[1..], [7])) or { panic('!') }).str(),
+		(arrays.min(arrays.append[int]([5], tail(values))) or { panic('!') }).str()].join(' '))
 	println('${arrays.append[int](tail(values), values)[2]} ${arrays.append[int](values[1..], values).len}')
-	println((if arrays.append[int](tail(values), [0]) == [1, 2, 0] { 'True' } else { 'False' }).str() + ' ' + (if arrays.append[int](values[..1], values[1..]) != values {
-		'True'
-	} else {
-		'False'
-	}).str())
-	println((if (2 in arrays.append[int](tail(values), [5])) { 'True' } else { 'False' }).str() + ' ' + (if (5 !in arrays.append[int](values[1..], values[..1])) {
-		'True'
-	} else {
-		'False'
-	}).str())
+	println([
+		(if arrays.append[int](tail(values), [0]) == [1, 2, 0] { 'True' } else { 'False' }).str(),
+		(if arrays.append[int](values[..1], values[1..]) != values { 'True' } else { 'False' }).str(),
+	].join(' '))
+	println([
+		(if (2 in arrays.append[int](tail(values), [5])) { 'True' } else { 'False' }).str(),
+		(if (5 !in arrays.append[int](values[1..], values[..1])) { 'True' } else { 'False' }).str(),
+	].join(' '))
 	names := ['a', 'b']
 	println(arrays.append[string](names.map(it.to_upper()), names[1..]).join('-'))
 	table := {

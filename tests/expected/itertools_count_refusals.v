@@ -142,8 +142,6 @@ fn py2v_float_text1[T](value T) string {
 }
 
 fn main() {
-	println((py2v_float_text1(float_start())).str() + ' ' + (keyword_start()).str() + ' ' + (zipped([
-		'a',
-		'bb',
-	])).str() + ' ' + (reassigned()).str() + ' ' + (variable_step(2)).str())
+	println([(py2v_float_text1(float_start())).str(), (keyword_start()).str(),
+		(zipped(['a', 'bb'])).str(), (reassigned()).str(), (variable_step(2)).str()].join(' '))
 }

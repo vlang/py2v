@@ -27,8 +27,6 @@ fn py2v_length_extreme1(words []string, longest bool) string {
 fn main() {
 	items := ['éé', 'abc', 'xyz', '中中']
 	println('${shortest(items)} ${longest(items)}')
-	println((longest([])).str() + ' ' + (py2v_length_extreme1(['🐍', 'xx'], true)).str() + ' ' + (py2v_length_extreme1([
-		'🐍',
-		'xx',
-	], false)).str())
+	println([(longest([])).str(), (py2v_length_extreme1(['🐍', 'xx'], true)).str(),
+		(py2v_length_extreme1(['🐍', 'xx'], false)).str()].join(' '))
 }

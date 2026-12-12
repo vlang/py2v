@@ -13,7 +13,7 @@ fn main_func_py() ! {
 	mut b := a
 	b.items << 2
 	println('a=${a.items.str()}')
-	println((a.items.str()).str() + ' ' + ('${a.items.str()}').str())
+	println([(a.items.str()).str(), ('${a.items.str()}').str()].join(' '))
 	println((if true { 'True' } else { 'False' }).str() + ' ' + (if !!(a.items.len > 0) {
 		'True'
 	} else {

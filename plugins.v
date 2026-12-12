@@ -357,7 +357,12 @@ fn visit_print(mut t VTranspiler, node Call, args []string) (string, bool) {
 			}
 		}
 		glue := if sep == "''" { ' + ' } else { ' + ${sep} + ' }
-		println_code = print_with_end(parts.join(glue), true, newline, end)
+		// V may compute the text of a later operand of `+` first; list items keep Python's order
+		mut code := parts.join(glue)
+		if !node.args.any(it is Starred) && t.print_order_matters(node) {
+			code = '[${parts.join(', ')}].join(${sep})'
+		}
+		println_code = print_with_end(code, true, newline, end)
 	}
 	if trailing_comments.len > 0 {
 		println_code = '${println_code} ${trailing_comments.join(' ')}'
@@ -398,6 +403,78 @@ fn (mut t VTranspiler) starred_print_text(node Call, parts []string, sep string)
 	}
 	t.add_using('arrays')
 	return 'arrays.flatten([${lists.join(', ')}]).join(${sep})'
+}
+
+// print_order_matters says an argument of a print calls code that may change what a later
+// argument, other than a constant, shows.
+fn (mut t VTranspiler) print_order_matters(node Call) bool {
+	for i, arg in node.args {
+		if t.may_change_state(arg) {
+			return node.args[i + 1..].any(it !is Constant)
+		}
+	}
+	return false
+}
+
+// may_change_state says evaluating `e` may change what a later operand shows: it calls a method
+// of a value other than a string or gives a list, map or instance to a function other than a
+// builtin that only reads it, or it holds an assignment expression, an await or a yield.
+fn (mut t VTranspiler) may_change_state(e Expr) bool {
+	return match e {
+		Call {
+			func := *e.func
+			reads := func is Name && func.id in ['abs', 'all', 'any', 'bool', 'chr', 'float', 'int',
+				'isinstance', 'len', 'list', 'max', 'min', 'ord', 'repr', 'round', 'set', 'sorted',
+				'str', 'sum', 'tuple']
+				&& func.id !in t.module_functions && !t.is_bound_in_scope(func.id)
+			changes := if func is Name {
+				!reads && (e.args.any(!t.has_builtin_type(it))
+					|| e.keywords.any(!t.has_builtin_type(it.value)))
+			} else if func is Attribute {
+				// the runtime calls that the frontend writes for builtins (`pyrt.length`) only read
+				receiver := *func.value
+				t.infer_expr_type(receiver) != 'string' && !(receiver is Name && receiver.id == 'pyrt')
+			} else {
+				true
+			}
+			changes || t.may_change_state(func) || e.args.any(t.may_change_state(it))
+				|| e.keywords.any(t.may_change_state(it.value))
+		}
+		NamedExpr, Await, Yield, YieldFrom {
+			true
+		}
+		Attribute, Starred, FormattedValue {
+			t.may_change_state(e.value)
+		}
+		BinOp {
+			t.may_change_state(e.left) || t.may_change_state(e.right)
+		}
+		UnaryOp {
+			t.may_change_state(e.operand)
+		}
+		BoolOp, JoinedStr {
+			e.values.any(t.may_change_state(it))
+		}
+		Compare {
+			t.may_change_state(e.left) || e.comparators.any(t.may_change_state(it))
+		}
+		IfExp {
+			t.may_change_state(e.test) || t.may_change_state(e.body) || t.may_change_state(e.orelse)
+		}
+		Subscript {
+			t.may_change_state(e.value) || t.may_change_state(e.slice)
+		}
+		List, Tuple, Set {
+			e.elts.any(t.may_change_state(it))
+		}
+		ListComp, SetComp, GeneratorExp {
+			t.may_change_state(e.elt) || e.generators.any(t.may_change_state(it.iter)
+				|| it.ifs.any(t.may_change_state(it)))
+		}
+		else {
+			false
+		}
+	}
 }
 
 // interpolated_print joins the parts of a `print` into one V string literal, the text of

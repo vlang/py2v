@@ -94,12 +94,12 @@ fn main_func() {
 	if !(miss != none) {
 		println('miss')
 	}
-	println((third(head)).str() + ' ' + (third(tail)).str() + ' ' + (third(&Item{
+	println([(third(head)).str(), (third(tail)).str(), (third(&Item{
 		val:  5
 		next: &Item{
 			val: 6
 		}
-	})).str())
+	})).str()].join(' '))
 	mut slots := []?&Item{}
 	slots << none
 	slots << head
@@ -136,20 +136,18 @@ fn main_func() {
 	}).str())
 	mut a := py2v_new_link('a')
 	mut b := py2v_new_link('b')
-	println((if a.next == none { 'True' } else { 'False' }).str() + ' ' + (last_name(a)).str() + ' ' + (last_name(none)).str())
+	println([(if a.next == none { 'True' } else { 'False' }).str(), (last_name(a)).str(),
+		(last_name(none)).str()].join(' '))
 	a.next = b
-	println((py2v_some1(a.next, 'name').name).str() + ' ' + (last_name(a)).str() + ' ' + (if py2v_same1(a.next, b) {
-		'True'
-	} else {
-		'False'
-	}).str() + ' ' + (if py2v_same1(a.next, a) { 'True' } else { 'False' }).str())
+	println([(py2v_some1(a.next, 'name').name).str(), (last_name(a)).str(),
+		(if py2v_same1(a.next, b) { 'True' } else { 'False' }).str(),
+		(if py2v_same1(a.next, a) { 'True' } else { 'False' }).str()].join(' '))
 	b.next = py2v_new_link('c')
-	println((py2v_some1(py2v_some1(a.next, 'next').next, 'name').name).str() + ' ' + (last_name(a)).str() + ' ' + (last_name(b.next)).str() + ' ' + (if py2v_some1(b.next, 'next').next == none {
-		'True'
-	} else {
-		'False'
-	}).str())
-	println((pick(none, b).name).str() + ' ' + (pick(a, b).name).str() + ' ' + (pick(a.next, a).name).str() + ' ' + (pick(py2v_some1(b.next, 'next').next, a).name).str())
+	println([(py2v_some1(py2v_some1(a.next, 'next').next, 'name').name).str(), (last_name(a)).str(),
+		(last_name(b.next)).str(),
+		(if py2v_some1(b.next, 'next').next == none { 'True' } else { 'False' }).str()].join(' '))
+	println([(pick(none, b).name).str(), (pick(a, b).name).str(), (pick(a.next, a).name).str(),
+		(pick(py2v_some1(b.next, 'next').next, a).name).str()].join(' '))
 }
 
 fn py2v_some1[T](value ?&T, attr string) &T {

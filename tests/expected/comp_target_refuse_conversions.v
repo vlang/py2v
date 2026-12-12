@@ -26,13 +26,16 @@ fn main() {
 		return r
 	}()).map(math.abs(x)))
 	infinite := ['inf'.f64()]
-	println(((fn () [][]Any {
-		mut r := [][]Any{}
-		for i, v in infinite { r << [Any(i), v] }
-		return r
-	}()).map(x)).str() + ' ' + ((fn () [][]Any {
-		mut r := [][]Any{}
-		for i, v in infinite { r << [Any(i), v] }
-		return r
-	}()).map(x)).str())
+	println([
+		((fn () [][]Any {
+			mut r := [][]Any{}
+			for i, v in infinite { r << [Any(i), v] }
+			return r
+		}()).map(x)).str(),
+		((fn () [][]Any {
+			mut r := [][]Any{}
+			for i, v in infinite { r << [Any(i), v] }
+			return r
+		}()).map(x)).str(),
+	].join(' '))
 }

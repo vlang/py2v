@@ -61,5 +61,5 @@ fn py2v_float_text1[T](value T) string {
 fn main() {
 	mut c := py2v_new_c_struct()
 	c.put()
-	println((py2v_float_text1(c.number())).str() + ' ' + (if c.flag() { 'True' } else { 'False' }).str())
+	println([(py2v_float_text1(c.number())).str(), (if c.flag() { 'True' } else { 'False' }).str()].join(' '))
 }

@@ -19,7 +19,7 @@ fn main() {
 		return m
 	})(['a', 'b', 'a'])
 	println((missing['zz']).str() + ' ' + (tally['zz']).str() + ' ' + (tally['a']).str())
-	println((lookup(missing, 'yy')).str() + ' ' + (lookup(tally, 'xx')).str())
+	println([(lookup(missing, 'yy')).str(), (lookup(tally, 'xx')).str()].join(' '))
 	plain := {
 		'a': 1
 	}

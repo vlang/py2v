@@ -16,9 +16,9 @@ fn min_gap(values []int) int {
 
 fn main() {
 	println(min_gap([1, 4, 6, 10]))
-	println((if min_gap([7]) != i64(9223372036854775807) { 'True' } else { 'False' }).str() + ' ' + (if int(9223372036854775806) > 0 {
-		'True'
-	} else {
-		'False'
-	}).str() + ' ' + (if int(-9223372036854775808) < 0 { 'True' } else { 'False' }).str())
+	println([
+		(if min_gap([7]) != i64(9223372036854775807) { 'True' } else { 'False' }).str(),
+		(if int(9223372036854775806) > 0 { 'True' } else { 'False' }).str(),
+		(if int(-9223372036854775808) < 0 { 'True' } else { 'False' }).str(),
+	].join(' '))
 }

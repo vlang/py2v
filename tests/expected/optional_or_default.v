@@ -15,6 +15,8 @@ fn first(given ?string, other ?string) string {
 }
 
 fn main() {
-	println((show('a', none)).str() + ' ' + (show(none, 0)).str() + ' ' + (show('', 2)).str() + ' ' + (show(none, 3)).str())
-	println((first(none, 'b')).str() + ' ' + (first('a', 'b')).str() + ' ' + (first(none, none)).str() + ' ' + (first('', '')).str())
+	println([(show('a', none)).str(), (show(none, 0)).str(), (show('', 2)).str(),
+		(show(none, 3)).str()].join(' '))
+	println([(first(none, 'b')).str(), (first('a', 'b')).str(), (first(none, none)).str(),
+		(first('', '')).str()].join(' '))
 }

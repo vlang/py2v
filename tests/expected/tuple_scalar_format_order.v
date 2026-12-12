@@ -297,5 +297,7 @@ fn main() {
 		}),
 		'${py2v_str_tuple_text1(labels)}',
 	]))
-	println((py2v_list_tuple_result1([render(labels)])).str() + ' ' + ('repr=' + py2v_str_tuple_text1(labels)).str() + ' ' + (py2v_str_tuple_text1(labels).len_utf8()).str())
+	println([(py2v_list_tuple_result1([render(labels)])).str(),
+		('repr=' + py2v_str_tuple_text1(labels)).str(),
+		(py2v_str_tuple_text1(labels).len_utf8()).str()].join(' '))
 }

@@ -31,5 +31,5 @@ fn py2v_class_len1[T](value T) int {
 }
 
 fn main() {
-	println((py2v_class_len1(Flag{}.len())).str() + ' ' + (py2v_class_len1(Flag{}.len()) + 1).str())
+	println([(py2v_class_len1(Flag{}.len())).str(), (py2v_class_len1(Flag{}.len()) + 1).str()].join(' '))
 }

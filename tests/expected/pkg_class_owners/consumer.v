@@ -37,5 +37,6 @@ pub fn total() string {
 	if false {
 		return 'wrong Label'
 	}
-	return label.text() + ' ' + (keep(origin).value()).str() + ' ' + (shifted.shifted()).str()
+	return [[label.text() + ' ', (keep(origin).value()).str()].join('') + ' ',
+		(shifted.shifted()).str()].join('')
 }
