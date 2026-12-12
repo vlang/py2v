@@ -360,7 +360,9 @@ class ScopeTracker(ast.NodeVisitor):
     def visit_Delete(self, node: ast.Delete):
         """Process del statement - don't mark as mutable since @[translated] relaxes this."""
         for target in node.targets:
-            if isinstance(target, ast.Subscript) and getattr(target.value, '_ref_items', False):
+            # A checked dict deletion changes the object as a store into its field does.
+            if isinstance(target, ast.Subscript) and (getattr(target.value, '_ref_items', False)
+                    or isinstance(target.value, ast.Attribute) and getattr(target, '_key_read', '')):
                 self._check_subscript_assign(target)
         self.generic_visit(node)
 

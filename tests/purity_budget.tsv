@@ -52,6 +52,7 @@ datetime_runtime.v	2
 decl_callable_missing_return.v	1
 decl_defaultdict.v	1
 decl_kwonly_none.v	1
+del_dict_field.v	1
 delete.v	1
 demorgan.v	1
 dict.v	1
