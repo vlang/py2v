@@ -670,6 +670,7 @@ pub mut:
 
 pub struct If {
 pub mut:
+	int_default            string
 	test                   &Expr
 	body                   []Stmt
 	orelse                 []Stmt

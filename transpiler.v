@@ -7316,6 +7316,9 @@ enum ParamMutMode {
 }
 
 fn param_mut_mode(node FunctionDef, arg Arg, typename string, is_method bool) ParamMutMode {
+	if typename == '?int' && node.body.any(it is If && it.int_default == arg.arg) {
+		return .none_mut
+	}
 	if arg.arg !in node.mutable_vars {
 		return .none_mut
 	}
@@ -8760,6 +8763,17 @@ pub fn (mut t VTranspiler) visit_while(node While) string {
 
 // visit_if emits V code for an If statement.
 pub fn (mut t VTranspiler) visit_if(node If) string {
+	// Evaluate the fallback lazily at the guard, after any preceding statements.
+	name := node.int_default
+	if name != '' && t.var_types[name] == '?int' {
+		incoming := t.local_idents[name]
+		local := t.new_tmp(name)
+		fallback := t.visit_expr(*(node.body[0] as Assign).value)
+		t.declared_optional[name] = 'int'
+		t.local_idents[name] = local
+		t.var_types[name] = 'int'
+		return '${local} := ${incoming} or { ${fallback} }'
+	}
 	return t.visit_if_chain(node, false)
 }
 
@@ -18584,12 +18598,9 @@ fn (mut t VTranspiler) hoist_in_stmt(stmt Stmt, mut out []string, in_block bool)
 		If {
 			s := stmt as If
 			return Stmt(If{
-				test:                   s.test
-				lower_condition_walrus: s.lower_condition_walrus
-				body:                   t.hoist_block_fns(s.body, mut out, true)
-				orelse:                 t.hoist_block_fns(s.orelse, mut out, true)
-				loc:                    s.loc
-				level:                  s.level
+				...s
+				body:   t.hoist_block_fns(s.body, mut out, true)
+				orelse: t.hoist_block_fns(s.orelse, mut out, true)
 			})
 		}
 		For {
@@ -18679,12 +18690,9 @@ pub fn (mut t VTranspiler) hoist_module_fns(stmts []Stmt, mut out []string) []St
 			If {
 				s := stmt as If
 				result << Stmt(If{
-					test:                   s.test
-					lower_condition_walrus: s.lower_condition_walrus
-					body:                   t.hoist_in_stmt_list(s.body, mut out)
-					orelse:                 t.hoist_in_stmt_list(s.orelse, mut out)
-					loc:                    s.loc
-					level:                  s.level
+					...s
+					body:   t.hoist_in_stmt_list(s.body, mut out)
+					orelse: t.hoist_in_stmt_list(s.orelse, mut out)
 				})
 			}
 			For {

@@ -806,6 +806,7 @@ fn parse_if(m map[string]json2.Any) If {
 		}
 	}
 	return If{
+		int_default:            (m['int_default'] or { json2.Any('') }).str()
 		lower_condition_walrus: m['lower_condition_walrus'] or { json2.Any(false) }.bool()
 		test:                   parse_expr(map_field(m, 'test')) or {
 			&Expr(Constant{

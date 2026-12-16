@@ -207,6 +207,63 @@ class AnalysisContext:
             return set()
         return {b.name for b in self.table.bindings if b.scope == scope_id}
 
+    def int_defaults(self, fn: ast.FunctionDef) -> Dict[ast.If, str]:
+        """An optional integer becomes an int at its sole assignment under a None guard."""
+        if (self.table is None or self.facts is None or not isinstance(fn, ast.FunctionDef)
+                or getattr(fn, "_is_nested", False) or getattr(fn, "_is_class_method", False)
+                or fn.decorator_list):
+            return {}
+        pending = {a.arg for a in fn.args.args
+                   if _annotation_to_str(a.annotation) in ("Optional[int]", "typing.Optional[int]")}
+        if not pending or _is_generator(fn):
+            return {}
+
+        guards = {}
+        for idx, stmt in enumerate(fn.body):
+            if not pending:
+                break
+            # Only a first use at function scope can establish the type for the rest
+            # of the body. Earlier statements still run before the default is read.
+            used = {n.id for n in ast.walk(stmt) if isinstance(n, ast.Name)}
+            first = pending.intersection(used)
+            pending.difference_update(used)
+            if not (first and isinstance(stmt, ast.If) and not stmt.orelse and len(stmt.body) == 1):
+                continue
+            test, assign = stmt.test, stmt.body[0]
+            if not (isinstance(test, ast.Compare) and len(test.ops) == 1
+                    and isinstance(test.ops[0], ast.Is) and isinstance(test.left, ast.Name)
+                    and isinstance(test.comparators[0], ast.Constant) and test.comparators[0].value is None):
+                continue
+            name = test.left.id
+            binding = self.table.binding(getattr(fn, "_scope_id", -1), name)
+            if (name not in first or not binding or not binding.is_param or binding.captured
+                    or len(binding.sites) != 2):
+                continue
+            # A later None comparison or `match n: case None:` compares against `none`,
+            # which is invalid once `n` is unwrapped to `int`.
+            if any(
+                (isinstance(n, ast.Compare)
+                 and any(isinstance(c, ast.Constant) and c.value is None for c in ast.walk(n))
+                 and any(isinstance(c, ast.Name) and c.id == name for c in ast.walk(n)))
+                or (isinstance(n, ast.Match)
+                    and any(isinstance(c, ast.Name) and c.id == name for c in ast.walk(n.subject))
+                    and any(isinstance(c, ast.MatchSingleton) and c.value is None for c in ast.walk(n)))
+                for later in fn.body[idx + 1:] for n in ast.walk(later)
+            ):
+                continue
+            # A call can supply a float despite the annotation. Keep such a value
+            # out of integer storage even when the fallback itself is an int.
+            info = self.facts.bindings[binding.id]
+            declared = info.get("declared")
+            if declared is None or info.get("assumed") != declared:
+                continue
+            if (isinstance(assign, ast.Assign)
+                    and len(assign.targets) == 1 and isinstance(assign.targets[0], ast.Name)
+                    and assign.targets[0].id == name and self.scalar_annotation(assign.value) == "int"
+                    and not any(isinstance(n, ast.Name) and n.id == name for n in ast.walk(assign.value))):
+                guards[stmt] = name
+        return guards
+
     def rebound_parameters(self, scope_node: ast.AST) -> Set[str]:
         """Parameters of the function that its body binds again (`n -= 1`, `x = lo`)."""
         scope_id = getattr(scope_node, "_scope_id", None)
@@ -3037,6 +3094,10 @@ def _node_to_dict(node: ast.AST, mutable_vars: Set[str],
             body_ctx = AnalysisContext(local_ann, ctx.func_ret_annotations, ctx.slots_by_class,
                                        ctx.field_types, table=ctx.table, facts=ctx.facts)
             result["body"] = [_node_to_dict(n, func_mutable, redefined, body_ctx) for n in node.body]
+            guards = ctx.int_defaults(node)
+            for stmt, emitted in zip(node.body, result["body"]):
+                if stmt in guards:
+                    emitted["int_default"] = guards[stmt]
         result["decorator_list"] = [_node_to_dict(d, mutable_vars, redefined, ctx) for d in node.decorator_list]
         result["returns"] = _node_to_dict(node.returns, mutable_vars, redefined, ctx) if node.returns else None
         result["type_comment"] = getattr(node, "type_comment", None)
