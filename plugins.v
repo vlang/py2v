@@ -281,6 +281,12 @@ fn visit_print(mut t VTranspiler, node Call, args []string) (string, bool) {
 		// A new display holding runtime values needs Python's nested repr.
 		if arg is List {
 			elements := (arg as List).elts
+			if elements.len > 0 && elements.all(t.is_boxed_tuple_result(it)) {
+				t.add_using('pyrt')
+				helper := t.runtime_helper('runtime_tuple_text')
+				parts << "'[' + ${arg_str}.map(${helper}(it)).join(', ') + ']'"
+				continue
+			}
 			if elements.any(t.dynamic_text_value(it)) {
 				t.add_using('pyrt')
 				parts << 'pyrt.str(pyrt.box(${arg_str}))'
@@ -683,6 +689,23 @@ fn (mut t VTranspiler) native_scalar_text(expr Expr, code string) ?string {
 		return t.sequence_text(expr, typ, code, false)
 	}
 	return none
+}
+
+// The Python annotation distinguishes tuples from lists that also use []Any.
+// A native V multiple return cannot be passed to the array formatter.
+fn (mut t VTranspiler) is_boxed_tuple_result(expr Expr) bool {
+	if expr !is Call {
+		return false
+	}
+	annotation := get_v_annotation(expr)
+	if !(annotation.starts_with('tuple[') || annotation.starts_with('Tuple['))
+		|| !annotation.ends_with(']') || t.optional_display_emitted_type(expr) != '[]Any' {
+		return false
+	}
+	// A float annotation can widen an integer, changing its repr. Nested
+	// sequences can likewise lose the distinction between lists and tuples.
+	fields := split_type_args(annotation[..annotation.len - 1].all_after('['))
+	return fields.len > 0 && fields.all(it in ['str', 'int', 'bool'])
 }
 
 // bool_container_text gives Python text to containers whose V representation spells them differently.
