@@ -692,6 +692,24 @@ for refusal in [
 		failures << fail_line('FAIL', name, '')
 	}
 }
+// dict.pop of a missing key without a default raises KeyError instead of returning zero.
+pop_source := os.join_path(execution_root, 'dict_pop_missing.py')
+os.write_file(pop_source, 'd = {"a": 1}\nprint(d.pop("missing"))\n') or { panic(err) }
+pop_v := os.join_path(execution_root, 'dict_pop_missing.v')
+os.write_file(pop_v, translate_source(py2v, pop_source).output) or { panic(err) }
+pop_run := run_generated(pop_v)
+pop_python := os.exec([python, '-X', 'utf8', '-I', pop_source])
+pop_name := 'dict.pop: missing key raises KeyError'
+if pop_python.output.contains("KeyError: 'missing'") && pop_run.exit_code != 0
+	&& pop_run.output.contains('KeyError') {
+	report('PASS', pop_name, '')
+	passed++
+} else {
+	report('FAIL', pop_name, '')
+	println(pop_run.output)
+	failed++
+	failures << fail_line('FAIL', pop_name, '')
+}
 os.rmdir_all(execution_root) or { panic(err) }
 
 // Definite assignment must preserve both Python results and unproven paths.
@@ -1438,6 +1456,7 @@ for witness in [
 	['dict_view_bad_args', 'TypeError\n1-2\n[1]', 'dict view arguments'],
 	['dict_view_membership_bad_args', 'TypeError', 'dict view arguments'],
 	['container_reverse_map_bad_arg', 'AttributeError', 'reverse arguments'],
+	['dict_pop_nested_self', '1', 'pop arguments'],
 ] {
 	source := os.join_path(cases_dir, 'review_refusals', witness[0] + '.py')
 	oracle := os.exec([python, '-X', 'utf8', '-I', source])
