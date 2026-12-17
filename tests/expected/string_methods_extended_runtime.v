@@ -3,7 +3,7 @@ module main
 fn show(first bool) {
 	s := if first { 'hello world' } else { 'big apple' }
 	println(s.to_lower().capitalize())
-	println(s.title())
+	println(py2v_ascii_title1(s))
 	fruit := if first { 'banana' } else { 'cherry' }
 	digits := if first { '123' } else { '12a' }
 	letters := if first { 'abc' } else { 'ab1' }
@@ -24,6 +24,25 @@ fn show(first bool) {
 	} else {
 		'False'
 	})
+}
+
+fn py2v_ascii_title1(value string) string {
+	mut bytes := value.bytes()
+	mut in_cased := false
+	for i, b in bytes {
+		if b >= 128 { panic('py2v: title of non-ASCII text is unsupported') }
+		if b.is_letter() {
+			if !in_cased {
+				if b >= `a` && b <= `z` { bytes[i] = b - 32 }
+			} else if b >= `A` && b <= `Z` {
+				bytes[i] = b + 32
+			}
+			in_cased = true
+		} else {
+			in_cased = false
+		}
+	}
+	return bytes.bytestr()
 }
 
 fn py2v_string_search_range1(text string, start i64, end i64) (string, int, bool) {

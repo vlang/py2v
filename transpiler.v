@@ -2441,6 +2441,26 @@ fn (mut t VTranspiler) runtime_helper_declaration(kind string) string {
 				'\t\tif b.is_letter() { bytes[i] = b ^ 32 }\n' +
 				'\t}\n\treturn bytes.bytestr()\n}'
 		}
+		'ascii_title' {
+			// Python starts a new word after every uncased byte, then uppercases
+			// that letter and lowercases the rest. V's string.title() does neither.
+			'fn ${name}(value string) string {\n' +
+				'\tmut bytes := value.bytes()\n' +
+				'\tmut in_cased := false\n' +
+				'\tfor i, b in bytes {\n' +
+				"\t\tif b >= 128 { panic('py2v: title of non-ASCII text is unsupported') }\n" +
+				'\t\tif b.is_letter() {\n' +
+				'\t\t\tif !in_cased {\n' +
+				'\t\t\t\tif b >= `a` && b <= `z` { bytes[i] = b - 32 }\n' +
+				'\t\t\t} else if b >= `A` && b <= `Z` {\n' +
+				'\t\t\t\tbytes[i] = b + 32\n' +
+				'\t\t\t}\n' +
+				'\t\t\tin_cased = true\n' +
+				'\t\t} else {\n' +
+				'\t\t\tin_cased = false\n' +
+				'\t\t}\n' +
+				'\t}\n\treturn bytes.bytestr()\n}'
+		}
 		'zfill' {
 			'fn ${name}(text string, width int) string {\n' +
 				'\tlength := text.len_utf8()\n\tif width <= length { return text }\n' +
@@ -13480,7 +13500,10 @@ fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type
 				}
 			}
 			'title' {
-				return '${obj}.title()'
+				if vargs.len == 0 && node.keywords.len == 0
+					&& t.infer_expr_type(attr_node.value) == 'string' {
+					return '${t.runtime_helper('ascii_title')}(${obj})'
+				}
 			}
 			'splitlines' {
 				return '${obj}.split_into_lines()'
