@@ -162,6 +162,7 @@ none_handling	does-not-compile	cannot use `?void` as type `int` in return argume
 optional_comprehension_bytes	does-not-compile	unknown function: py2v_unsupported_optional_sequence_text
 optional_comprehension_set	does-not-compile	unknown function: py2v_unsupported_optional_sequence_text
 optional_fields_default_text	differs	line 2: CPython [True], V [py2v unsupported: default Python object representation requires runtime identity]
+optional_fields_guard_try_with	differs	opens /dev/null, which does not exist on Windows	windows
 optional_fields_guessed_by_name	does-not-compile	cannot assign to `self.left`: expected `Any`, not `?void`. Deliberate: the program sets an attribute with setattr, so no field is declared and the file stays as on master.
 optional_fields_guessed_copied	does-not-compile	cannot assign to `self.engine`: expected `Any`, not `?void`. Deliberate: Engine has no field of its own class, so V would copy its objects; the field is not declared and the file stays as on master.
 optional_fields_guessed_dynamic	does-not-compile	cannot assign to `self.next`: expected `Any`, not `?void`. Deliberate: the program stores `next` through a tuple target and deletes it, so the field is not declared and the file stays as on master.

@@ -909,7 +909,7 @@ for pkg in package_fixtures {
 		if pkg in ['pkg_type_only', 'pkg_colliding_functions', 'pkg_annotated_constants',
 			'pkg_class_constant_alias', 'pkg_module_string_product', 'pkg_guard_class',
 			'pkg_class_owners', 'pkg_import_branch', 'pkg_runtime_binding', 'pkg_map_items_globals'] {
-			fixtures := match pkg {
+			pkg_fixtures := match pkg {
 				'pkg_type_only' {
 					['acyclic/consumer', 'cycle_b/consumer', 'model/holder', 'model/frozen']
 				}
@@ -920,7 +920,7 @@ for pkg in package_fixtures {
 				'pkg_runtime_binding' { ['__init__', 'choice'] }
 				else { ['__init__'] }
 			}
-			for fixture in fixtures {
+			for fixture in pkg_fixtures {
 				subpackage := if fixture.contains('/') {
 					'_' + fixture.all_before_last('/')
 				} else {
