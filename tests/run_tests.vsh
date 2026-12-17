@@ -1546,6 +1546,57 @@ for kind in exemption_classes {
 	}
 }
 class_detail := if by_class.len > 0 { by_class.join(', ') } else { 'none' }
+
+// str.title() on ASCII follows CPython word boundaries. Non-ASCII must panic
+// instead of returning V's different title(), and a call with arguments or a
+// user-defined title() must stay an ordinary method call.
+title_root := os.join_path(os.temp_dir(), 'py2v_str_title_${os.getpid()}')
+os.mkdir_all(title_root) or { panic(err) }
+title_non_ascii_py := os.join_path(title_root, 'non_ascii.py')
+os.write_file(title_non_ascii_py, 'def titled(text: str) -> str:\n    return text.title()\n\nif __name__ == "__main__":\n    print(titled("caf\\u00e9"))\n    print(titled("na\\u00efve"))\n') or {
+	panic(err)
+}
+title_non_ascii := translate_source(py2v, title_non_ascii_py)
+title_non_ascii_v := os.join_path(title_root, 'non_ascii.v')
+if title_non_ascii.exit_code == 0 {
+	os.write_file(title_non_ascii_v, title_non_ascii.output) or { panic(err) }
+}
+title_non_ascii_run := if title_non_ascii.exit_code == 0 {
+	run_generated(title_non_ascii_v)
+} else {
+	title_non_ascii
+}
+title_non_ascii_name := 'str.title: non-ASCII refusal'
+if title_non_ascii.exit_code == 0 && title_non_ascii.output.contains('ascii_title')
+	&& title_non_ascii_run.exit_code != 0
+	&& title_non_ascii_run.output.contains('py2v: title of non-ASCII text is unsupported') {
+	report('PASS', title_non_ascii_name, '')
+	passed++
+} else {
+	report('FAIL', title_non_ascii_name, '')
+	println(excerpt_n(title_non_ascii_run.output, 20))
+	failed++
+	failures << fail_line('FAIL', title_non_ascii_name, '')
+}
+title_extra_py := os.join_path(title_root, 'extra.py')
+os.write_file(title_extra_py, 'def titled(text: str, extra: int) -> str:\n    return text.title(extra)\n\nclass Book:\n    def title(self) -> str:\n        return "shelf"\n') or {
+	panic(err)
+}
+title_extra := translate_source(py2v, title_extra_py)
+title_extra_name := 'str.title: arguments and user methods stay calls'
+if title_extra.exit_code == 0 && !title_extra.output.contains('ascii_title')
+	&& title_extra.output.contains('text.title(extra)')
+	&& title_extra.output.contains('fn (self Book) title() string') {
+	report('PASS', title_extra_name, '')
+	passed++
+} else {
+	report('FAIL', title_extra_name, '')
+	println(excerpt_n(title_extra.output, 30))
+	failed++
+	failures << fail_line('FAIL', title_extra_name, '')
+}
+os.rmdir_all(title_root) or { panic(err) }
+
 println('')
 println('----------------------------------------')
 println('execution: ${compared} of ${case_names.len} cases compared with CPython, ${exempt} exempt (${class_detail})')
