@@ -22,8 +22,7 @@ fn main() {
 	letters := ['a', 'b']
 	chained := arrays.flatten([nums, letters])
 	sliced := nums[..2]
-	repeated := []Any{len: 3, init: 7} /* itertools.repeat */
-	.clone()
+	repeated := []Any{len: 3, init: 7} /* itertools.repeat */.clone()
 	pairs := [][]Any{} /* itertools.product(nums, letters): use nested for loops */
 	println(chained)
 	println(sliced)
