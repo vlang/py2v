@@ -13549,28 +13549,22 @@ fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type
 				}
 				return t.unsupported_site('zfill_width', 'zfill needs one positional width', '')
 			}
-			'ljust' {
-				t.add_using('strings')
-				if vargs.len > 0 {
-					fill := if vargs.len > 1 { vargs[1] } else { "' '" }
-					return 'if ${obj}.len < ${vargs[0]} { ${obj} + strings.repeat(${fill}[0], ${vargs[0]} - ${obj}.len) } else { ${obj} }'
+			'ljust', 'rjust', 'center' {
+				if node.keywords.len > 0 || node.args.any(it is Starred) {
+					return t.unsupported_site('string_padding_arguments', 'unsupported keyword or starred arguments on ${method}',
+						'')
 				}
-				return obj
-			}
-			'rjust' {
-				t.add_using('strings')
-				if vargs.len > 0 {
+				// Only a proven str is padded; a class defining its own ljust/rjust/center
+				// keeps its method call. The helper evaluates every operand once.
+				if vargs.len in [1, 2] && t.infer_expr_type(attr_node.value) == 'string' {
 					fill := if vargs.len > 1 { vargs[1] } else { "' '" }
-					return 'if ${obj}.len < ${vargs[0]} { strings.repeat(${fill}[0], ${vargs[0]} - ${obj}.len) + ${obj} } else { ${obj} }'
+					side := match method {
+						'ljust' { -1 }
+						'rjust' { 1 }
+						else { 0 }
+					}
+					return '${t.runtime_helper('string_center')}(${obj}, ${vargs[0]}, ${fill}, ${side})'
 				}
-				return obj
-			}
-			'center' {
-				if vargs.len > 0 {
-					fill := if vargs.len > 1 { vargs[1] } else { "' '" }
-					return '${t.runtime_helper('string_center')}(${obj}, ${vargs[0]}, ${fill}, 0)'
-				}
-				return obj
 			}
 			// List methods
 			'remove' {

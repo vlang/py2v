@@ -1483,6 +1483,54 @@ if refusal_package.exit_code == 1 && refusal_package_code.contains('pub fn prese
 }
 os.rmdir_all(refusal_root) or { panic(err) }
 
+// The direct ljust/rjust/center fallback rejects a fill longer than one character, as
+// CPython does, and leaves a class's own ljust method alone.
+just_root := os.join_path(os.temp_dir(), 'py2v_str_just_${os.getpid()}')
+os.mkdir_all(just_root) or { panic(err) }
+just_source := os.join_path(just_root, 'just_fill.py')
+os.write_file(just_source, 'from math import *\n\n\nclass Label:\n    def ljust(self, width: int) -> str:\n        return "L" + str(width)\n\n\ndef pad(text: str, fill: str) -> str:\n    return text.ljust(4, fill)\n\n\nprint(Label().ljust(2))\nprint(pad("x", "ab"))\n') or {
+	panic(err)
+}
+just_message := 'TypeError: The fill character must be exactly one character long'
+just_oracle := os.exec([python, '-X', 'utf8', '-I', just_source])
+just_translated := translate_source(py2v, just_source)
+just_v := os.join_path(just_root, 'just_fill.v')
+os.write_file(just_v, just_translated.output) or { panic(err) }
+just_run := run_generated(just_v)
+just_name := 'string padding fallback: bad fill and user method'
+if just_oracle.output.contains(just_message) && just_translated.output.contains('.ljust(2)')
+	&& just_run.exit_code != 0 && just_run.output.contains('L2')
+	&& just_run.output.contains(just_message) {
+	report('PASS', just_name, '')
+	passed++
+} else {
+	report('FAIL', just_name, '')
+	println(excerpt_n(just_run.output, 20))
+	failed++
+	failures << fail_line('FAIL', just_name, '')
+}
+just_kw_source := os.join_path(just_root, 'just_kw.py')
+os.write_file(just_kw_source, 'class Label:\n    def ljust(self, first: str, second: str) -> str:\n        return first + second\n\n\nlabel = Label()\nprint(label.ljust(second="B", first="A"))\n') or {
+	panic(err)
+}
+just_kw_translated := translate_source(py2v, just_kw_source)
+just_kw_v := os.join_path(just_root, 'just_kw.v')
+os.write_file(just_kw_v, just_kw_translated.output) or { panic(err) }
+just_kw_check := run_generated(just_kw_v)
+just_kw_name := 'string padding fallback: unresolved keyword call is refused'
+if just_kw_translated.output.contains('py2v_unsupported_string_padding_arguments(')
+	&& !just_kw_translated.output.contains("label.ljust('B', 'A')")
+	&& just_kw_check.exit_code != 0 {
+	report('PASS', just_kw_name, '')
+	passed++
+} else {
+	report('FAIL', just_kw_name, '')
+	println(excerpt_n(just_kw_translated.output + just_kw_check.output, 20))
+	failed++
+	failures << fail_line('FAIL', just_kw_name, '')
+}
+os.rmdir_all(just_root) or { panic(err) }
+
 word_package := os.join_path(cases_dir, 'review_refusals', 'word_package')
 word_package_output := os.join_path(os.temp_dir(), 'py2v_word_package_${os.getpid()}')
 word_package_oracle := os.exec([python, '-B', '-E', '-s', os.join_path(word_package, '__init__.py')])
