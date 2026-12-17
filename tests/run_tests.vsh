@@ -579,6 +579,28 @@ for control in [
 		failures << fail_line('FAIL', name, '')
 	}
 }
+// ASCII case predicates refuse non-ASCII text loudly; a user class keeps its own methods.
+case_code := os.read_file(os.join_path(execution_root, 'str_case_predicates.v')) or {
+	panic(err)
+}
+for method in ['islower', 'isupper', 'istitle'] {
+	driver := os.join_path(execution_root, 'str_case_${method}_failure.v')
+	call := "fn main() {\n\tprintln(py2v_ascii_${method}1('Éa'))"
+	os.write_file(driver, case_code.replace('fn main() {', call)) or { panic(err) }
+	result := run_generated(driver)
+	name := 'str_case_predicates: ${method} refuses non-ASCII text, keeps user methods'
+	if result.exit_code != 0
+		&& result.output.contains('py2v: ${method} of non-ASCII text is unsupported')
+		&& case_code.contains('probe.${method}(') {
+		report('PASS', name, '')
+		passed++
+	} else {
+		report('FAIL', name, '')
+		println(result.output)
+		failed++
+		failures << fail_line('FAIL', name, '')
+	}
+}
 // Calling the isolated refusal must fail while its unrelated neighbor still runs.
 scoped_source := os.join_path(execution_root, 'list_scoped_refusal.v')
 scoped_code := os.read_file(scoped_source) or { panic(err) }
