@@ -1437,6 +1437,7 @@ for witness in [
 	['float_sum_bound_generator', '1.5\n0', 'bound generator sum'],
 	['dict_view_bad_args', 'TypeError\n1-2\n[1]', 'dict view arguments'],
 	['dict_view_membership_bad_args', 'TypeError', 'dict view arguments'],
+	['container_reverse_map_bad_arg', 'AttributeError', 'reverse arguments'],
 ] {
 	source := os.join_path(cases_dir, 'review_refusals', witness[0] + '.py')
 	oracle := os.exec([python, '-X', 'utf8', '-I', source])

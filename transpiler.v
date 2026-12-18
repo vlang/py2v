@@ -12934,6 +12934,11 @@ fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type
 			return t.unsupported_site('insert_arguments', 'unsupported keyword or starred arguments on insert',
 				'')
 		}
+		if attr_node.attr in ['copy', 'clear', 'reverse']
+			&& (node.keywords.len > 0 || node.args.any(it is Starred)) {
+			return t.unsupported_site('${attr_node.attr}_arguments',
+				'unsupported keyword or starred arguments on ${attr_node.attr}', '')
+		}
 		if member := t.renamed_static_member(attr_node) {
 			return '${member}(${vargs.join(', ')})'
 		}
@@ -13764,7 +13769,11 @@ fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type
 				return '0'
 			}
 			'copy' {
-				if node.args.len == 0 && node.keywords.len == 0 && attr_node.value is Call {
+				if node.keywords.len > 0 || node.args.any(it is Starred) {
+					return t.unsupported_site('copy_arguments', 'unsupported keyword or starred arguments on copy',
+						'')
+				}
+				if node.args.len == 0 && attr_node.value is Call {
 					receiver := attr_node.value as Call
 					if receiver.func is Name {
 						name := (receiver.func as Name).id
@@ -13775,17 +13784,47 @@ fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type
 						}
 					}
 				}
-				return '${obj}.clone()'
+				// A class of the program keeps its own `copy` and its arguments.
+				recv_type := t.emitted_type(attr_node.value)
+				if vargs.len == 0 && recv_type.trim_left('?&') !in t.known_classes {
+					return '${obj}.clone()'
+				}
+				if vargs.len > 0 && (recv_type.starts_with('[]') || recv_type.starts_with('map[')
+					|| recv_type.starts_with('&pyrt.ListRef[')) {
+					return t.unsupported_site('copy_arguments', 'copy takes no arguments', '')
+				}
 			}
 			'clear' {
-				return '${obj}.clear()'
+				if node.keywords.len > 0 || node.args.any(it is Starred) {
+					return t.unsupported_site('clear_arguments', 'unsupported keyword or starred arguments on clear',
+						'')
+				}
+				if vargs.len == 0 {
+					return '${obj}.clear()'
+				}
+				recv_type := t.emitted_type(attr_node.value)
+				if recv_type.starts_with('[]') || recv_type.starts_with('map[')
+					|| recv_type.starts_with('&pyrt.ListRef[') {
+					return t.unsupported_site('clear_arguments', 'clear takes no arguments', '')
+				}
 			}
 			'reverse' {
+				if node.keywords.len > 0 || node.args.any(it is Starred) {
+					return t.unsupported_site('reverse_arguments', 'unsupported keyword or starred arguments on reverse',
+						'')
+				}
+				recv_type := t.emitted_type(attr_node.value)
 				// Python's list.reverse() works in place; V's `reverse()` returns a copy.
-				if t.infer_expr_type(attr_node.value).starts_with('[]') {
+				if vargs.len == 0 && recv_type.starts_with('[]') {
 					return '${obj}.reverse_in_place()'
 				}
-				return '${obj}.reverse()'
+				if vargs.len == 0 {
+					return '${obj}.reverse()'
+				}
+				if recv_type.starts_with('[]') || recv_type.starts_with('map[')
+					|| recv_type.starts_with('&pyrt.ListRef[') {
+					return t.unsupported_site('reverse_arguments', 'reverse takes no arguments', '')
+				}
 			}
 			'sort' {
 				// A key on a list of known element type: a stable sort by that key.
