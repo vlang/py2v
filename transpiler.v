@@ -2631,6 +2631,27 @@ fn (mut t VTranspiler) runtime_helper_declaration(kind string) string {
 				"\t\treturn '-0b' + strconv.format_uint(u64(-(n + 1)) + 1, 2)\n" + '\t}\n' +
 				"\treturn '0b' + strconv.format_int(n, 2)\n" + '}'
 		}
+		'hex', 'oct' {
+			// Python's hex() and oct(): the sign comes before the prefix. `u64(0) - u64(n)` is
+			// the magnitude of every negative n, min_i64 included, where `-n` would overflow.
+			base, prefix := if kind == 'hex' { 16, '0x' } else { 8, '0o' }
+			unsigned_arm := if kind == 'hex' {
+				'T is u64 || T is u8 || T is u16 || T is u32'
+			} else {
+				'T is u8 || T is u16 || T is u32'
+			}
+			'fn ${name}[T](value T) string {\n' +
+				'\t\$if T is bool {\n' +
+				"\t\treturn if value { '${prefix}1' } else { '${prefix}0' }\n" +
+				'\t} \$else \$if T is int || T is i64 || T is i8 || T is i16 || T is i32 {\n' +
+				'\t\tn := i64(value)\n\t\tif n < 0 {\n' +
+				"\t\t\treturn '-${prefix}' + strconv.format_uint(u64(0) - u64(n), ${base})\n\t\t}\n" +
+				"\t\treturn '${prefix}' + strconv.format_uint(u64(n), ${base})\n" +
+				'\t} \$else \$if ${unsigned_arm} {\n' +
+				"\t\treturn '${prefix}' + strconv.format_uint(u64(value), ${base})\n" +
+				'\t} \$else {\n\t\t' + r'$compile_error("py2v_unsupported_' + kind +
+				r': native integer required")' + '\n\t}\n}'
+		}
 		'distinct' {
 			// A Python set as an array: each value once, in order of first occurrence.
 			'fn ${name}[T](a []T) []T {\n' + '\tmut b := []T{cap: a.len}\n' + '\tfor v in a {\n' +
@@ -18154,7 +18175,7 @@ fn (mut t VTranspiler) infer_expr_type(expr Expr) string {
 				fn_name := (expr.func as Name).id
 				// Check built-in function return types first
 				match fn_name {
-					'str', 'bin' { return 'string' }
+					'str', 'bin', 'hex', 'oct' { return 'string' }
 					'int' { return 'int' }
 					'float' { return 'f64' }
 					'bool' { return 'bool' }
