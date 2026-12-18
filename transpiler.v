@@ -14690,6 +14690,14 @@ fn (mut t VTranspiler) emit_string_index(value string, index Expr, catchable boo
 
 // emitted_type is the V type py2v declared for a container, struct fields included.
 fn (mut t VTranspiler) emitted_type(container Expr) string {
+	if container is IfExp {
+		body_type := t.emitted_type(*container.body)
+		orelse_type := t.emitted_type(*container.orelse)
+		if is_numeric_choice_types(body_type, orelse_type) {
+			return if t.emit_pub { 'pyrt.Value' } else { 'Py2vNumber' }
+		}
+		return if body_type != '' && body_type == orelse_type { body_type } else { '' }
+	}
 	typ := t.infer_expr_type(container)
 	if typ != '' || (container is Name && t.is_bound_in_scope(container.id)) {
 		return typ
@@ -15352,11 +15360,13 @@ fn annotated_numeric_choice(expr Expr) bool {
 	return (a == 'int' && b == 'float') || (a == 'float' && b == 'int')
 }
 
-fn (mut t VTranspiler) is_numeric_choice(node IfExp) bool {
-	a := t.infer_expr_type(*node.body)
-	b := t.infer_expr_type(*node.orelse)
+fn is_numeric_choice_types(a string, b string) bool {
 	return (a in ['int', 'i64'] && b in ['float', 'f64'])
 		|| (a in ['float', 'f64'] && b in ['int', 'i64'])
+}
+
+fn (mut t VTranspiler) is_numeric_choice(node IfExp) bool {
+	return is_numeric_choice_types(t.infer_expr_type(*node.body), t.infer_expr_type(*node.orelse))
 }
 
 fn (mut t VTranspiler) numeric_choice_value(expr Expr, code string) string {
@@ -18351,8 +18361,13 @@ fn (mut t VTranspiler) infer_expr_type(expr Expr) string {
 			return ''
 		}
 		IfExp {
-			if t.is_numeric_choice(expr) {
+			body_type := t.infer_expr_type(*expr.body)
+			orelse_type := t.infer_expr_type(*expr.orelse)
+			if is_numeric_choice_types(body_type, orelse_type) {
 				return if t.emit_pub { 'pyrt.Value' } else { 'Py2vNumber' }
+			}
+			if body_type != '' && body_type == orelse_type {
+				return body_type
 			}
 			return ''
 		}

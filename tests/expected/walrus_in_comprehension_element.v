@@ -141,8 +141,8 @@ fn py2v_integer_inferred_sum1[T](items []T, start int, site string) T {
 
 fn main() {
 	names := ['a-1', 'b-x', 'c-22']
-	println(py2v_integer_inferred_sum1((fn () []Any {
-		mut result := []Any{}
+	println(py2v_integer_inferred_sum1((fn () []int {
+		mut result := []int{}
 		for n in names {
 			last := n.split('-')[n.split('-').len - 1]
 			result << if (last.len > 0 && last.bytes().all(fn (c u8) bool { return c.is_digit() })) {
