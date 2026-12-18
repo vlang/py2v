@@ -2355,6 +2355,20 @@ fn (mut t VTranspiler) runtime_helper_declaration(kind string) string {
 			'fn ${name}[K, T](mut items map[K]T, key K) T {\n' +
 				'\tvalue := items[key]\n\titems.delete(key)\n\treturn value\n}'
 		}
+		'dict_pop', 'dict_pop_default' {
+			// Python's dict.pop: a missing key is a KeyError unless a default is given.
+			default_param := if kind == 'dict_pop' { '' } else { ', default_val V' }
+			missing := if kind == 'dict_pop' { "panic('KeyError')" } else { 'return default_val' }
+			'fn ${name}[K, V](mut items map[K]V, key K${default_param}) V {\n' +
+				'\tif key !in items {\n\t\t${missing}\n\t}\n' +
+				'\tval := items[key]\n\titems.delete(key)\n\treturn val\n}'
+		}
+		'dict_pop_opt' {
+			// Python's dict.pop(key, None) on a non-optional map returns an Optional value.
+			'fn ${name}[K, V](mut items map[K]V, key K) ?V {\n' +
+				'\tif key !in items {\n\t\treturn none\n\t}\n' +
+				'\tval := items[key]\n\titems.delete(key)\n\treturn val\n}'
+		}
 		'isinstance_empty' {
 			'fn ${name}[T](value T) bool {\n\t_ = value\n\treturn false\n}'
 		}
@@ -12939,6 +12953,10 @@ fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type
 			return t.unsupported_site('${attr_node.attr}_arguments',
 				'unsupported keyword or starred arguments on ${attr_node.attr}', '')
 		}
+		if attr_node.attr == 'pop' && (node.keywords.len > 0 || node.args.any(it is Starred)) {
+			return t.unsupported_site('pop_arguments', 'unsupported keyword or starred arguments on pop',
+				'')
+		}
 		if member := t.renamed_static_member(attr_node) {
 			return '${member}(${vargs.join(', ')})'
 		}
@@ -13709,15 +13727,46 @@ fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type
 				if code := t.visit_list_pop(node) {
 					return code
 				}
-				// For lists, V has .pop()
-				// For dicts with a key argument, need to get value before deleting
-				if vargs.len > 0 {
-					// Dict pop - get value then delete
-					// Note: V's delete doesn't return the value, and we can't use none
-					// Use 0 as default for int maps, empty string for string maps
-					return '(${obj}[${vargs[0]}] or { 0 })'
+				// dict.pop removes the key: V's map.delete returns nothing, so a helper reads it first.
+				receiver := attr_node.value
+				dict_type := t.emitted_type(receiver)
+				if node.keywords.len > 0 || node.args.any(it is Starred) {
+					return t.unsupported_site('pop_arguments', 'unsupported keyword or starred arguments on pop', '')
 				}
-				return '${obj}.pop()'
+				if dict_type.starts_with('map[') || t.is_map_expr(receiver) {
+					simple_target := is_simple_identifier(obj)
+						|| (obj.starts_with('self.') && is_simple_identifier(obj[5..]))
+					if vargs.len !in [1, 2] || !dict_type.starts_with('map[') || !simple_target {
+						return t.unsupported_site('pop_arguments',
+							'dict.pop requires a key (and optional default) on a simple typed map', '')
+					}
+					if vargs.len == 2 && node.args[1] is Constant
+						&& (node.args[1] as Constant).value is NoneValue {
+						val_type := dict_type.all_after(']')
+						if val_type in ['Any', 'pyrt.Value'] {
+							return t.unsupported_site('pop_arguments',
+								'dict.pop with None default on dynamic map value is unsupported', '')
+						}
+						// a discarded result with a constant default is a plain delete
+						if node.loc.str() == t.statement_call {
+							return '${obj}.delete(${vargs[0]})'
+						}
+						if !val_type.starts_with('?') {
+							helper := t.runtime_helper('dict_pop_opt')
+							return '${helper}[${dict_type[4..].replace_once(']', ', ')}](mut ${obj}, ${vargs[0]})'
+						}
+					}
+					// a discarded result with a constant default is a plain delete
+					if vargs.len == 2 && node.args[1] is Constant
+						&& node.loc.str() == t.statement_call {
+						return '${obj}.delete(${vargs[0]})'
+					}
+					pop_kind := if vargs.len == 1 { 'dict_pop' } else { 'dict_pop_default' }
+					helper := t.runtime_helper(pop_kind)
+					return '${helper}[${dict_type[4..].replace_once(']', ', ')}](mut ${obj}, ${vargs.join(', ')})'
+				}
+				// any other receiver with arguments has its own pop, a user class for example
+				return '${obj}.pop(${vargs.join(', ')})'
 			}
 			'insert' {
 				if node.keywords.len > 0 || node.args.any(it is Starred) {
@@ -18256,6 +18305,19 @@ fn (mut t VTranspiler) infer_expr_type(expr Expr) string {
 					&& expr.keywords.len == 0
 					&& t.emitted_type((expr.func as Attribute).value) in ['int', 'i64', 'bool'] {
 					return 'int'
+				}
+				if attr == 'pop' && expr.args.len in [1, 2] && expr.keywords.len == 0
+					&& !expr.args.any(it is Starred) {
+					dict_type := t.emitted_type((expr.func as Attribute).value)
+					if dict_type.starts_with('map[') {
+						val_type := dict_type.all_after(']')
+						if expr.args.len == 2 && expr.args[1] is Constant
+							&& (expr.args[1] as Constant).value is NoneValue
+							&& !val_type.starts_with('?') && val_type !in ['Any', 'pyrt.Value'] {
+							return '?${val_type}'
+						}
+						return val_type
+					}
 				}
 				match attr {
 					'str' {

@@ -841,6 +841,17 @@ fn (mut t VTranspiler) optional_display_emitted_type(expr Expr) string {
 				if owner.starts_with('map[') && expr.func.attr == 'values' {
 					return '[]' + owner.all_after(']')
 				}
+				if expr.func.attr == 'pop' && expr.args.len == 2 && expr.keywords.len == 0
+					&& !expr.args.any(it is Starred) && expr.args[1] is Constant
+					&& (expr.args[1] as Constant).value is NoneValue {
+					dict_type := t.emitted_type(expr.func.value)
+					if dict_type.starts_with('map[') {
+						val_type := dict_type.all_after(']')
+						if !val_type.starts_with('?') && val_type !in ['Any', 'pyrt.Value'] {
+							return '?${val_type}'
+						}
+					}
+				}
 				class := if owner == '' && expr.func.value is Name {
 					expr.func.value.id
 				} else {
