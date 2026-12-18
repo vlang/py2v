@@ -1602,6 +1602,8 @@ class Analyzer:
         if self.api is None and qn in STDLIB:
             self.risky("library call: " + qn)
             return self.stdlib(qn, values, named, n)
+        if qn == "dict.fromkeys" and len(values) == 2 and not named:
+            return p.add("dict", key=self.element(values[0]), value=values[1])
         if qn in BUILTINS:
             self.risky("builtin call: " + qn)
             return self.builtin(qn, values, named, n, env)

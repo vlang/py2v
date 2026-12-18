@@ -562,6 +562,8 @@ class Plan:
                     elif name == 'values':
                         self.union(self.child(self.key(node)), self.child(self.key(receiver)))
                         self.shared.add(self.child(self.key(receiver)))
+                    elif name == 'fromkeys' and getattr(receiver, 'id', '') == 'dict' and getattr(receiver, '_binding', None) is None:
+                        pass  # builtin dict.fromkeys only reads its keys; the backend refuses a mutable value
                     else:
                         self.bad_calls.append(node)
                 elif isinstance(node.func, ast.Name) and node.func.id in (
