@@ -1842,7 +1842,7 @@ fn (mut t VTranspiler) runtime_helper_declaration(kind string) string {
 	return chars.map(u8(it))
 }"
 		}
-		'string_search_range', 'string_search', 'string_search_index', 'string_affix',
+		'slice_bound', 'string_search_range', 'string_search', 'string_search_index', 'string_affix',
 		'string_affix_any' {
 			t.string_search_declaration(kind, name)
 		}
@@ -12957,6 +12957,10 @@ fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type
 			return t.unsupported_site('pop_arguments', 'unsupported keyword or starred arguments on pop',
 				'')
 		}
+		if attr_node.attr == 'count' && (node.keywords.len > 0 || node.args.any(it is Starred)) {
+			return t.unsupported_site('count_arguments', 'unsupported keyword or starred arguments on count',
+				'')
+		}
 		if member := t.renamed_static_member(attr_node) {
 			return '${member}(${vargs.join(', ')})'
 		}
@@ -13623,19 +13627,37 @@ fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type
 				return obj
 			}
 			'count' {
-				if vargs.len > 0 {
-					// V's array `.count` takes a condition, not a value; a string's
-					// `.count` takes the substring, as Python's does.
-					recv_type := t.infer_expr_type(attr_node.value)
-					recv_ann := get_expr_annotation(attr_node.value)
-					if attr_node.value is List || attr_node.value is Tuple
-						|| recv_type.starts_with('[]') || recv_ann.starts_with('[]')
-						|| recv_ann.starts_with('list') || recv_ann.starts_with('tuple') {
-						return '${obj}.count(it == ${vargs[0]})'
-					}
-					return '${obj}.count(${vargs[0]})'
+				if node.keywords.len > 0 || node.args.any(it is Starred) {
+					return t.unsupported_site('count_arguments',
+						'unsupported keyword or starred arguments on count', '')
 				}
-				return '0'
+				// A proven string keeps Python's slice bounds and rune semantics;
+				// V's array `.count` takes a condition, not a value. Any other
+				// receiver may be a user class, so its own `.count` call is kept.
+				emitted_recv := t.emitted_type(attr_node.value)
+				recv_type := if emitted_recv != '' { emitted_recv } else { t.infer_expr_type(attr_node.value) }
+				recv_ann := get_expr_annotation(attr_node.value)
+				if recv_type == 'string' {
+					if vargs.len !in 1 .. 4 {
+						return t.unsupported_site('count_arguments',
+							'str.count takes a substring and at most two slice bounds', '')
+					}
+					needle := node.args[0] or { Expr(Constant{ value: NoneValue{} }) }
+					// V's own `.count` already matches one non-empty literal needle.
+					if vargs.len == 1 && needle is Constant && needle.value is string
+						&& needle.value != '' {
+						return '${obj}.count(${vargs[0]})'
+					}
+					return t.visit_string_search(node, 'count', obj, vargs)
+				} else if attr_node.value is List || attr_node.value is Tuple
+					|| recv_type.starts_with('[]') || recv_ann.starts_with('[]')
+					|| recv_ann.starts_with('list') || recv_ann.starts_with('tuple') {
+					if vargs.len != 1 {
+						return t.unsupported_site('count_arguments',
+							'list.count takes exactly one argument', '')
+					}
+					return '${obj}.count(it == ${vargs[0]})'
+				}
 			}
 			'isdigit' {
 				return '(${obj}.len > 0 && ${obj}.bytes().all(fn (c u8) bool { return c.is_digit() }))'

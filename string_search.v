@@ -15,7 +15,15 @@ fn (mut t VTranspiler) visit_string_search(node Call, method string, obj string,
 			bounds[i - 1] = if arg.value as bool { '1' } else { '0' }
 			continue
 		}
-		bounds[i - 1] = args[i]
+		typ := t.emitted_type(arg)
+		if (arg is Constant && (arg.value is int || arg.value is i64))
+			|| (arg is UnaryOp && arg.op is USub && arg.operand is Constant
+			&& ((arg.operand as Constant).value is int || (arg.operand as Constant).value is i64))
+			|| (is_v_int_type(typ) && typ != 'u64') {
+			bounds[i - 1] = args[i]
+			continue
+		}
+		bounds[i - 1] = '${t.runtime_helper('slice_bound')}(${args[i]})'
 	}
 	start, end := bounds[0], bounds[1]
 	t.runtime_helper('string_search_range')
@@ -46,6 +54,19 @@ fn (mut t VTranspiler) visit_string_search(node Call, method string, obj string,
 fn (mut t VTranspiler) string_search_declaration(kind string, name string) string {
 	range_name := t.runtime_helper_name('string_search_range')
 	return match kind {
+		'slice_bound' {
+			'fn ${name}[T](value T) i64 {\n' + r"
+	$if T is bool {
+		return if value { i64(1) } else { i64(0) }
+	} $else $if T is u64 {
+		return if value > u64(9223372036854775807) { i64(9223372036854775807) } else { i64(value) }
+	} $else $if T is $int {
+		return i64(value)
+	} $else {
+		$compile_error('py2v_unsupported_slice_bound: integer slice bound required')
+	}
+}"
+		}
 		'string_search_range' {
 			'fn ${name}(text string, start i64, end i64) (string, int, bool) {\n' + r"
 	chars := text.runes()
