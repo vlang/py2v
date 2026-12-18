@@ -2627,6 +2627,10 @@ fn (mut t VTranspiler) runtime_helper_declaration(kind string) string {
 			'fn ${name}[T](a []T) []T {\n' + '\tmut b := []T{cap: a.len}\n' + '\tfor v in a {\n' +
 				'\t\tif v !in b {\n' + '\t\t\tb << v\n' + '\t\t}\n' + '\t}\n' + '\treturn b\n' + '}'
 		}
+		'map_fromkeys' {
+			'fn ${name}[K, V](keys []K, value V) map[K]V {\n\tmut out := map[K]V{}\n' +
+				'\tfor key in keys {\n\t\tout[key] = value\n\t}\n\treturn out\n}'
+		}
 		'some' {
 			// The object of an optional reference; Python's AttributeError when it is None.
 			'fn ${name}[T](value ?&T, attr string) &T {\n\treturn value or {\n\t\tflush_stdout()\n' +
@@ -12263,6 +12267,64 @@ pub fn (mut t VTranspiler) visit_call(original Call) string {
 	return t.visit_expr(original)
 }
 
+// is_dict_fromkeys reports a call of the builtin `dict.fromkeys`, which no program binding shadows.
+fn (t VTranspiler) is_dict_fromkeys(call Call) bool {
+	func := call.func
+	return func is Attribute && func.attr == 'fromkeys' && func.value is Name
+		&& func.value.id == 'dict' && 'dict' !in t.module_functions
+		&& !t.module_class_names['dict'] && !t.is_bound_in_scope('dict')
+}
+
+fn (mut t VTranspiler) dict_fromkeys_key_type(expr Expr) string {
+	if expr is IfExp {
+		left := t.dict_fromkeys_key_type(*expr.body)
+		if left != '' && left == t.dict_fromkeys_key_type(*expr.orelse) {
+			return left
+		}
+		return ''
+	}
+	if expr is NamedExpr {
+		return t.dict_fromkeys_key_type(*expr.value)
+	}
+	keys := t.emitted_type(expr)
+	key := if keys.starts_with('[]') { keys[2..] } else { '' }
+	return if key in ['string', 'int', 'i64'] { key } else { '' }
+}
+
+fn (mut t VTranspiler) dict_fromkeys_value_type(expr Expr) string {
+	if expr is IfExp {
+		left := t.dict_fromkeys_value_type(*expr.body)
+		if left != '' && left == t.dict_fromkeys_value_type(*expr.orelse) {
+			return left
+		}
+		return ''
+	}
+	if expr is BoolOp {
+		return if expr.values.len > 0 && expr.values.all(t.dict_fromkeys_value_type(it) == 'bool') {
+			'bool'
+		} else {
+			''
+		}
+	}
+	if expr is JoinedStr {
+		return 'string'
+	}
+	if expr is NamedExpr {
+		return t.dict_fromkeys_value_type(*expr.value)
+	}
+	value := t.emitted_type(expr)
+	return if value in ['string', 'int', 'i64', 'f64', 'bool'] { value } else { '' }
+}
+
+// dict_fromkeys_types types `dict.fromkeys` of a native key array and an immutable (shared) value.
+fn (mut t VTranspiler) dict_fromkeys_types(call Call) (string, string) {
+	key, value := t.dict_fromkeys_key_type(call.args[0]), t.dict_fromkeys_value_type(call.args[1])
+	if key != '' && value != '' {
+		return key, value
+	}
+	return '', ''
+}
+
 fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type string) string {
 	if original.loc.bool_text == 'tuple_empty' {
 		return '[]int{}'
@@ -12355,6 +12417,19 @@ fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type
 	}
 	if original.api == '__py2v__.optional_truth' && original.args.len == 2 {
 		return t.optional_truth(original.args[0], original.args[1])
+	}
+	if t.is_dict_fromkeys(original) {
+		if original.keywords.len > 0 || original.args.any(it is Starred) || original.args.len != 2 {
+			return t.unsupported_site('dict_fromkeys_arguments',
+				'dict.fromkeys requires positional keys and value arguments', '')
+		}
+		key, value := t.dict_fromkeys_types(original)
+		if key == '' {
+			return t.unsupported_site('dict_fromkeys_types',
+				'dict.fromkeys needs a native key array and an immutable scalar value', '')
+		}
+		keys := t.visit_expr(original.args[0])
+		return '${t.runtime_helper('map_fromkeys')}[${key}, ${value}](${keys}, ${t.visit_expr(original.args[1])})'
 	}
 	// Materializing a known generator via list/tuple/set (or the frontend's
 	// `.copy()` rewrite of `list(...)`) drains the channel in an IIFE before
@@ -18005,6 +18080,11 @@ fn (mut t VTranspiler) infer_expr_type(expr Expr) string {
 				if expr.func.id == 'abs' && expr.args.len == 1 && t.infer_expr_type(expr.args[0]) == 'Py2vNumber' {
 					return 'Py2vNumber'
 				}
+			}
+			if t.is_dict_fromkeys(expr) && expr.args.len == 2 && expr.keywords.len == 0
+				&& !expr.args.any(it is Starred) {
+				key, value := t.dict_fromkeys_types(expr)
+				return if key == '' { '' } else { 'map[${key}]${value}' }
 			}
 			// Prefer any frontend-provided annotation on the Call node
 			ann := get_expr_annotation(expr)
