@@ -16040,6 +16040,11 @@ fn (mut t VTranspiler) fmtval_segment(node FormattedValue) string {
 			return '\${pyrt.repr(${expr})}'
 		}
 	}
+	// `!r` of a proven str writes Python's repr(): quoted, with CPython's escapes
+	if node.conversion == int(`r`) && node.format_spec == none
+		&& t.infer_expr_type(node.value) == 'string' {
+		return '\${${t.request_tuple_quoted_text()}(${expr})}'
+	}
 	// a format spec other than an empty one, and `!r` or `!a` of all but a number or bool
 	if (node.format_spec != none && (fstring_constant_spec(node) or { '?' }) != '')
 		|| (node.conversion in [int(`r`), int(`a`)] && !repr_is_text(t.infer_expr_type(node.value))) {
