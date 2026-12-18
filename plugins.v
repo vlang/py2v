@@ -3230,11 +3230,16 @@ fn dispatch_builtin_impl(mut t VTranspiler, fname string, node Call, args []stri
 			}
 			return DispatchResult{'${t.runtime_helper('bin')}(i64(${args[0]}))', true, 'strconv'}
 		}
-		'hex' {
-			if args.len == 1 && t.has_u64_bits(node.args[0]) {
+		'hex', 'oct' {
+			if args.len != 1 || node.keywords.len > 0 || node.args.any(it is Starred) {
+				return DispatchResult{t.unsupported_site(fname, '${fname}() takes exactly one positional argument',
+					''), true, ''}
+			}
+			if fname == 'hex' && t.has_u64_bits(node.args[0]) {
 				return DispatchResult{"('0x' + ${as_receiver(args[0])}.hex())", true, ''}
 			}
-			return DispatchResult{'', false, ''}
+			// Pass the argument uncast so the generic helper rejects floats and strings at compile time.
+			return DispatchResult{'${t.runtime_helper(fname)}(${args[0]})', true, 'strconv'}
 		}
 		'reversed' {
 			code, handled := visit_reversed(mut t, node, args)
