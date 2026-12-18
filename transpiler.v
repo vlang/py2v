@@ -2501,7 +2501,7 @@ fn (mut t VTranspiler) runtime_helper_declaration(kind string) string {
 		'zfill' {
 			'fn ${name}(text string, width int) string {\n' +
 				'\tlength := text.len_utf8()\n\tif width <= length { return text }\n' +
-				'\tzeros := strings.repeat(`0`, width - length)\n' +
+				"\tzeros := '0'.repeat(width - length)\n" +
 				'\tif text.len > 0 && (text[0] == `+` || text[0] == `-`) {\n' +
 				'\t\treturn text[..1] + zeros + text[1..]\n\t}\n' +
 				'\treturn zeros + text\n}'
@@ -12961,6 +12961,9 @@ fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type
 			return t.unsupported_site('count_arguments', 'unsupported keyword or starred arguments on count',
 				'')
 		}
+		if attr_node.attr == 'zfill' && (node.keywords.len > 0 || node.args.any(it is Starred)) {
+			return t.unsupported_site('zfill_width', 'zfill needs one positional width', '')
+		}
 		if member := t.renamed_static_member(attr_node) {
 			return '${member}(${vargs.join(', ')})'
 		}
@@ -13711,11 +13714,17 @@ fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type
 				return '${obj}.bytestr()'
 			}
 			'zfill' {
-				if vargs.len == 1 && node.keywords.len == 0 {
-					t.add_using('strings')
-					return '${t.runtime_helper('zfill')}(${obj}, ${vargs[0]})'
+				if node.keywords.len > 0 || node.args.any(it is Starred) {
+					return t.unsupported_site('zfill_width', 'zfill needs one positional width', '')
 				}
-				return t.unsupported_site('zfill_width', 'zfill needs one positional width', '')
+				// Only a proven `str` is padded; any other receiver, such as a
+				// class with its own `zfill`, keeps its method call.
+				if attr_node.value is JoinedStr || t.emitted_type(attr_node.value) in ['string', '?string'] {
+					if vargs.len == 1 {
+						return '${t.runtime_helper('zfill')}(${obj}, ${vargs[0]})'
+					}
+					return t.unsupported_site('zfill_width', 'zfill needs one positional width', '')
+				}
 			}
 			'ljust', 'rjust', 'center' {
 				if node.keywords.len > 0 || node.args.any(it is Starred) {
