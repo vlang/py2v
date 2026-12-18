@@ -3614,15 +3614,30 @@ fn (mut t VTranspiler) visit_stdlib_math(node Call) string {
 	if kind == 'math_exception' {
 		return t.unsupported_site('math_exception', 'math call can raise across a Python exception handler', '')
 	}
+	if kind == 'math_isclose_arguments' {
+		return t.unsupported_site(kind, 'math.isclose needs two positional numbers, only rel_tol and abs_tol keywords, and a math module that does not escape',
+			'')
+	}
 	t.add_using('math')
 	mut operands := node.args.clone()
 	operands << node.keywords.map(it.value)
 	mut args := []string{cap: operands.len + 3}
 	for operand in operands {
 		mut value := t.visit_expr(operand)
-		if t.infer_expr_type(operand) == 'Py2vNumber' && kind in ['math_fabs', 'math_isclose'] {
+		operand_type := t.infer_expr_type(operand)
+		if operand_type == 'Py2vNumber' && kind in ['math_fabs', 'math_isclose'] {
 			t.runtime_helper('numeric_as_float')
 			value = '${as_receiver(value)}.as_float()'
+		} else if kind == 'math_isclose' && operand_type == 'bool' {
+			// Python reads a bool as 0 or 1; V has no bool to f64 conversion.
+			value = match value {
+				'true' { '1.0' }
+				'false' { '0.0' }
+				else { 'if ${value} { 1.0 } else { 0.0 }' }
+			}
+		} else if kind == 'math_isclose' && operand_type in ['i64', 'u64'] {
+			// V promotes int to an f64 parameter, but not these wider types.
+			value = 'f64(${value})'
 		}
 		args << value
 	}

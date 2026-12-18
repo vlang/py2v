@@ -4493,10 +4493,9 @@ def _mark_math_operations(tree: ast.Module, table: Optional[symbols.SymbolTable]
     # different function even though the import binding itself is stable.
     receivers = {id(n.value) for n in ast.walk(tree)
                  if isinstance(n, ast.Attribute) and isinstance(n.ctx, ast.Load)}
-    if any(isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)
-           and paths.get(getattr(n, "_binding", None)) == "math" and id(n) not in receivers
-           for n in ast.walk(tree)):
-        return
+    escaped = any(isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)
+                  and paths.get(getattr(n, "_binding", None)) == "math" and id(n) not in receivers
+                  for n in ast.walk(tree))
     handlers = any(isinstance(n, (ast.Try, ast.TryStar)) for n in ast.walk(tree))
     int_parameters = {binding for n in ast.walk(tree)
                       if isinstance(n, ast.arg) and isinstance(n.annotation, ast.Name)
@@ -4522,14 +4521,15 @@ def _mark_math_operations(tree: ast.Module, table: Optional[symbols.SymbolTable]
             continue
         root = call.func.value if isinstance(call.func, ast.Attribute) else call.func
         binding = root._binding
-        if min(pos for _, pos in imports[binding]) >= (root.lineno, root.col_offset):
-            continue
-        if (len(call.args) != (2 if member in ("isclose", "pow") else 1)
-                or any(isinstance(a, ast.Starred) for a in call.args)):
-            continue
+        before_import = min(pos for _, pos in imports[binding]) >= (root.lineno, root.col_offset)
         keys = [kw.arg for kw in call.keywords]
-        if keys and (member != "isclose" or len(set(keys)) != len(keys)
-                     or not set(keys) <= {"abs_tol", "rel_tol"}):
+        if (before_import or escaped or len(call.args) != (2 if member in ("isclose", "pow") else 1)
+                or any(isinstance(a, ast.Starred) for a in call.args)
+                or keys and (member != "isclose" or len(set(keys)) != len(keys)
+                             or not set(keys) <= {"abs_tol", "rel_tol"})):
+            # V's math module has no isclose for an unlowered call to reach.
+            if member == "isclose":
+                call._stdlib_operation = "__py2v__.math_isclose_arguments"
             continue
         # Qualified rounding already has an emitter. Preserve its existing
         # behavior and apply the checked call to the missing from-import form.
