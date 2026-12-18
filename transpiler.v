@@ -2616,6 +2616,15 @@ fn (mut t VTranspiler) runtime_helper_declaration(kind string) string {
 				'\t\t${fail}\n\t}\n' +
 				'\tvalue := items[position]\n\titems.delete(position)\n\treturn value\n}'
 		}
+		'list_insert' {
+			// Python's list.insert: an index from the end when negative, clamped to the list
+			// when out of range instead of raising.
+			'fn ${name}[T](mut items []T, index int, value T) {\n' +
+				'\tmut position := if index < 0 { items.len + index } else { index }\n' +
+				'\tif position < 0 {\n\t\tposition = 0\n' +
+				'\t} else if position > items.len {\n\t\tposition = items.len\n\t}\n' +
+				'\titems.insert(position, value)\n}'
+		}
 		'bin' {
 			// Python's bin(): the sign comes before the `0b` prefix.
 			'fn ${name}(n i64) string {\n' + '\tif n < 0 {\n' +
@@ -12900,6 +12909,10 @@ fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type
 	// Handle string/list methods that need translation
 	if node.func is Attribute {
 		attr_node := node.func as Attribute
+		if attr_node.attr == 'insert' && (node.keywords.len > 0 || node.args.any(it is Starred)) {
+			return t.unsupported_site('insert_arguments', 'unsupported keyword or starred arguments on insert',
+				'')
+		}
 		if member := t.renamed_static_member(attr_node) {
 			return '${member}(${vargs.join(', ')})'
 		}
@@ -13681,10 +13694,15 @@ fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type
 				return '${obj}.pop()'
 			}
 			'insert' {
-				if vargs.len >= 2 {
-					return '${obj}.insert(${vargs[0]}, ${vargs[1]})'
+				if node.keywords.len > 0 || node.args.any(it is Starred) {
+					return t.unsupported_site('insert_arguments', 'unsupported keyword or starred arguments on insert',
+						'')
 				}
-				return obj
+				if code := t.visit_list_insert(node, obj, vargs) {
+					return code
+				}
+				// any other receiver keeps its own insert and every argument
+				return '${obj}.insert(${vargs.join(', ')})'
 			}
 			'extend' {
 				// Any keyword or starred argument still here was not bound to a signature;
@@ -14097,6 +14115,31 @@ fn (mut t VTranspiler) visit_list_pop(call Call) ?string {
 	helper := t.runtime_helper(if checked { 'list_pop_checked' } else { 'list_pop' })
 	code := '${helper}${type_args}(mut ${items}, ${index})'
 	return if checked { t.checked_builtin_error(code, call, 'IndexError') } else { code }
+}
+
+// visit_list_insert emits Python's list.insert, which clamps an index V's insert rejects.
+// Index 0 is always in range, so it stays a plain V insert.
+fn (mut t VTranspiler) visit_list_insert(call Call, items string, vargs []string) ?string {
+	if call.func !is Attribute || vargs.len != 2 || call.keywords.len > 0
+		|| call.args.any(it is Starred) || vargs[0] == '0' {
+		return none
+	}
+	receiver := (call.func as Attribute).value
+	receiver_type := t.emitted_type(receiver)
+	if !receiver_type.starts_with('[]')
+		|| (receiver !is Name && receiver !is Attribute && receiver !is Subscript)
+		|| t.infer_expr_type(call.args[0]) != 'int' {
+		return none
+	}
+	// Name the element type so a literal value takes it (`1.5` into `[]f32`).
+	element := receiver_type[2..]
+	type_args := if is_simple_identifier(element.trim_left('[]').replace('.', '_')) {
+		'[${element}]'
+	} else {
+		''
+	}
+	helper := t.runtime_helper('list_insert')
+	return '${helper}${type_args}(mut ${items}, ${vargs[0]}, ${vargs[1]})'
 }
 
 fn (mut t VTranspiler) checked_builtin_error(code string, call Call, class string) string {
