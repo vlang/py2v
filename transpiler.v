@@ -1163,7 +1163,8 @@ fn (mut t VTranspiler) runtime_helper(kind string) string {
 fn (mut t VTranspiler) declare_element(target Expr, iter Expr) {
 	mut name, mut typ := target, t.optional_display_emitted_type(iter)
 	if target is Tuple && target.elts.len == 2 && iter is Call {
-		if iter.func is Attribute && iter.func.attr == 'items' {
+		if iter.func is Attribute && iter.func.attr == 'items' && iter.args.len == 0
+			&& iter.keywords.len == 0 && t.is_map_expr(*iter.func.value) {
 			name, typ = target.elts[1], '[]' + t.optional_display_emitted_type(iter.func.value).all_after(']')
 		} else if iter.func is Name && iter.func.id == 'enumerate' && iter.args.len == 1 {
 			name, typ = target.elts[1], t.optional_display_emitted_type(iter.args[0])
@@ -11720,7 +11721,8 @@ pub fn (mut t VTranspiler) visit_compare(node Compare) string {
 			cc := comp as Call
 			if cc.func is Attribute {
 				attr := cc.func as Attribute
-				if attr.attr == 'values' {
+				if attr.attr == 'values' && cc.args.len == 0 && cc.keywords.len == 0
+					&& t.is_map_expr(attr.value) {
 					dict_obj := t.visit_expr(attr.value)
 					return '${cmp_operand(left)} in ${as_receiver(dict_obj)}.keys().map(${as_receiver(dict_obj)}[it])'
 				}
@@ -13674,20 +13676,23 @@ fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type
 			// Dict methods. These names are shared with user classes, so only
 			// rewrite when the receiver is a known map; otherwise fall through to
 			// the generic method call below and keep the user's own method.
-			'keys' {
-				if t.is_map_expr(attr_node.value) {
-					return '${obj}.keys()'
+			'keys', 'values', 'items' {
+				// The generic call below would pass keyword values in source order.
+				if node.keywords.len > 0 || node.args.any(it is Starred) {
+					return t.unsupported_site('dict_view_arguments',
+						'unsupported keyword or starred arguments on ${method}', '')
 				}
-			}
-			'values' {
 				if t.is_map_expr(attr_node.value) {
-					return '${obj}.values()'
-				}
-			}
-			'items' {
-				if t.is_map_expr(attr_node.value) {
-					// V doesn't have items(), iterate directly
-					return obj
+					if vargs.len != 0 {
+						return t.unsupported_site('dict_view_arguments',
+							'dict.${method} takes no arguments', '')
+					}
+					return match method {
+						'keys' { '${obj}.keys()' }
+						'values' { '${obj}.values()' }
+						// V doesn't have items(), iterate directly
+						else { obj }
+					}
 				}
 			}
 			'get' {
