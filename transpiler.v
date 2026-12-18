@@ -1590,7 +1590,7 @@ fn (mut t VTranspiler) runtime_helper_declaration(kind string) string {
 			'fn ${name}(a f64, b f64, first f64, second f64, absolute_first bool) bool {
 	rel, abs := if absolute_first { second, first } else { first, second }
 	if rel < 0 || abs < 0 {
-		panic("math.isclose tolerances must be non-negative")
+		panic("ValueError: tolerances must be non-negative")
 	}
 	if a == b {
 		return true
