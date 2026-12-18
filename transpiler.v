@@ -1602,8 +1602,8 @@ fn (mut t VTranspiler) runtime_helper_declaration(kind string) string {
 	return diff <= math.abs(rel * b) || diff <= math.abs(rel * a) || diff <= abs
 }'
 		}
-		'bit_length' {
-			bits := t.unsigned_bit_function('bit_length')
+		'bit_length', 'bit_count' {
+			bits := t.unsigned_bit_function(kind)
 			'fn ${name}[T](value T) int {' + r'
 	$if T is bool {
 		return if value { 1 } else { 0 }
@@ -1612,7 +1612,7 @@ fn (mut t VTranspiler) runtime_helper_declaration(kind string) string {
 		magnitude := if x < 0 { u64(-(x + 1)) + 1 } else { u64(x) }
 		return ' + bits + r'(magnitude)
 	} $else {
-		$compile_error("py2v_unsupported_bit_length: native signed integer required")
+		$compile_error("py2v_unsupported_' + kind + r': native signed integer required")
 	}
 }'
 		}
@@ -12424,6 +12424,18 @@ fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type
 		value := t.visit_expr_at(*original.func.value, .bit_measure, '')
 		return '${t.unsigned_bit_function(original.func.attr)}(${value})'
 	}
+	// The frontend never marks `bit_count`, nor `bit_length` once a program defines a method of
+	// that name, so a receiver proven to be a native signed integer is measured here.
+	if original.func is Attribute && original.func.attr in ['bit_length', 'bit_count']
+		&& t.emitted_type(original.func.value) in ['int', 'i64', 'bool'] {
+		method := original.func.attr
+		if original.args.len > 0 || original.keywords.len > 0 {
+			return t.unsupported_site('bit_method_arguments', 'int.${method}() takes no arguments',
+				'')
+		}
+		t.unsigned_bit_function(method)
+		return '${t.runtime_helper(method)}(${t.visit_expr(original.func.value)})'
+	}
 	if original.func is Attribute && original.api in ['__py2v__.bit_length', '__py2v__.is_integer'] {
 		kind := original.api.all_after('__py2v__.')
 		if kind == 'bit_length' {
@@ -18029,6 +18041,11 @@ fn (mut t VTranspiler) infer_expr_type(expr Expr) string {
 			// Method call: check .str() returns string, .len returns int, etc.
 			if expr.func is Attribute {
 				attr := (expr.func as Attribute).attr
+				if attr in ['bit_length', 'bit_count'] && expr.args.len == 0
+					&& expr.keywords.len == 0
+					&& t.emitted_type((expr.func as Attribute).value) in ['int', 'i64', 'bool'] {
+					return 'int'
+				}
 				match attr {
 					'str' {
 						return 'string'
