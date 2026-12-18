@@ -1,5 +1,5 @@
-"""A `__repr__` that loses a conversion py2v cannot keep (`!r` of a str field) is refused where a
-list, a tuple or a named list of such objects is printed, instead of printing other text."""
+"""A `__repr__` that writes `!r` of a str field shows the field quoted, as Python does, where a
+list, a tuple or a named list of such objects is printed."""
 
 
 class Node:
