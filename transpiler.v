@@ -2461,6 +2461,28 @@ fn (mut t VTranspiler) runtime_helper_declaration(kind string) string {
 				'\t\t}\n' +
 				'\t}\n\treturn bytes.bytestr()\n}'
 		}
+		'ascii_islower', 'ascii_isupper' {
+			method := kind.all_after('ascii_')
+			lower, upper := 'b >= `a` && b <= `z`', 'b >= `A` && b <= `Z`'
+			cased, other := if method == 'islower' { lower, upper } else { upper, lower }
+			'fn ${name}(value string) bool {\n\tmut has_cased := false\n\tfor b in value {\n' +
+				"\t\tif b >= 128 { panic('py2v: ${method} of non-ASCII text is unsupported') }\n" +
+				'\t\tif ${other} { return false }\n' +
+				'\t\tif ${cased} { has_cased = true }\n' +
+				'\t}\n\treturn has_cased\n}'
+		}
+		'ascii_istitle' {
+			'fn ${name}(value string) bool {\n' +
+				'\tmut has_cased := false\n\tmut prev_cased := false\n\tfor b in value {\n' +
+				"\t\tif b >= 128 { panic('py2v: istitle of non-ASCII text is unsupported') }\n" +
+				'\t\tif b >= `A` && b <= `Z` {\n' +
+				'\t\t\tif prev_cased { return false }\n' +
+				'\t\t\thas_cased = true\n\t\t\tprev_cased = true\n' +
+				'\t\t} else if b >= `a` && b <= `z` {\n' +
+				'\t\t\tif !prev_cased { return false }\n' +
+				'\t\t} else {\n\t\t\tprev_cased = false\n\t\t}\n' +
+				'\t}\n\treturn has_cased\n}'
+		}
 		'zfill' {
 			'fn ${name}(text string, width int) string {\n' +
 				'\tlength := text.len_utf8()\n\tif width <= length { return text }\n' +
@@ -13481,14 +13503,12 @@ fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type
 			'isspace' {
 				return '(${obj}.len > 0 && ${obj}.bytes().all(fn (c u8) bool { return c.is_space() }))'
 			}
-			'islower' {
-				return '${obj}.is_lower()'
-			}
-			'isupper' {
-				return '${obj}.is_upper()'
-			}
-			'istitle' {
-				return '${obj}.is_title()'
+			'islower', 'isupper', 'istitle' {
+				// V's `is_lower` and friends reject uncased bytes, which Python allows.
+				if vargs.len == 0 && node.keywords.len == 0
+					&& t.infer_expr_type(attr_node.value) == 'string' {
+					return '${t.runtime_helper('ascii_' + method)}(${obj})'
+				}
 			}
 			'capitalize' {
 				return '${obj}.capitalize()'
