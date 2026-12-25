@@ -253,7 +253,8 @@ fn py2v_integer_add1(a int, b int, site string, operation string) int {
 }
 
 fn py2v_map_get1[K, V](m map[K]V, key K) V {
-	return m[key] or { pyrt.fail(pyrt.key_error(pyrt.box(key))) }
+	if value := m[key] { return value }
+	pyrt.fail(pyrt.key_error(pyrt.box(key)))
 }
 
 @[inline]
@@ -335,16 +336,15 @@ fn py2v_entry1() ! {
 		1: pyrt.list_ref[int]([0])
 	}
 	for step in int(0) .. int(4) {
-		paths[py2v_map_key1(paths, math.modulo_floored[int](step, 2))].items << step
+		py2v_map_get1(paths, math.modulo_floored[int](step, 2)).items << step
 	}
-	mut first := paths[py2v_map_key1(paths, 0)]
+	mut first := py2v_map_get1(paths, 0)
 	first.items << 100
-	println([(paths[py2v_map_key1(paths, 0)].items.str()).str(),
-		(paths[py2v_map_key1(paths, 1)].items.len).str(),
-		(paths[py2v_map_key1(paths, 1)].items[paths[py2v_map_key1(paths, 1)].items.len - 1]).str(),
-		(py2v_integer_sum1(paths[py2v_map_key1(paths, 0)].items, 0, 'keyerror_present.py:36')).str(),
-		(py2v_list_pop_checked1[int](mut paths[py2v_map_key1(paths, 1)].items, -1) or { return pyrt.raise('IndexError', err.msg()) }).str(),
-		(paths[py2v_map_key1(paths, 1)].items.str()).str()].join(' '))
+	println([(py2v_map_get1(paths, 0).items.str()).str(), (py2v_map_get1(paths, 1).items.len).str(),
+		(py2v_map_get1(paths, 1).items[py2v_map_get1(paths, 1).items.len - 1]).str(),
+		(py2v_integer_sum1(py2v_map_get1(paths, 0).items, 0, 'keyerror_present.py:36')).str(),
+		(py2v_list_pop_checked1[int](mut py2v_map_get1(paths, 1).items, -1) or { return pyrt.raise('IndexError', err.msg()) }).str(),
+		(py2v_map_get1(paths, 1).items.str()).str()].join(' '))
 	tallies := map[string]Tally{
 		't': py2v_new_tally()
 	}

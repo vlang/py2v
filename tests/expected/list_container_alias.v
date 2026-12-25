@@ -12,13 +12,13 @@ fn main_func() {
 	mut records := {
 		'row': a
 	}
-	records[py2v_map_key1(records, 'row')].items << 5
+	py2v_map_get1(records, 'row').items << 5
 	println('${a.items.str()} ${rows.items[0].items.str()}')
 }
 
-fn py2v_map_key1[K, V](m map[K]V, key K) K {
-	if key !in m { pyrt.fail(pyrt.key_error(pyrt.box(key))) }
-	return key
+fn py2v_map_get1[K, V](m map[K]V, key K) V {
+	if value := m[key] { return value }
+	pyrt.fail(pyrt.key_error(pyrt.box(key)))
 }
 
 fn main() {

@@ -2608,7 +2608,9 @@ fn (mut t VTranspiler) runtime_helper_declaration(kind string) string {
 			checked := kind.ends_with('_checked')
 			raised := 'pyrt.key_error(pyrt.box(key))'
 			miss := if checked { 'return ${raised}' } else { 'pyrt.fail(${raised})' }
-			result, body := if kind.starts_with('map_get') {
+			result, body := if kind == 'map_get' {
+				'V', 'if value := m[key] { return value }\n\t${miss}'
+			} else if kind == 'map_get_checked' {
 				'V', 'return m[key] or { ${miss} }'
 			} else {
 				'K', 'if key !in m { ${miss} }\n\treturn key'
@@ -5888,7 +5890,7 @@ pub fn (mut t VTranspiler) visit_class_def(node ClassDef) string {
 				if !stmt.is_generator || !body_has_direct_yield(stmt.body) {
 					continue
 				}
-				returns := if r := stmt.returns { &Expr(r) } else { none }
+				returns := if r := stmt.returns { &r } else { none }
 				mut fd := FunctionDef{
 					is_nested:              stmt.is_nested
 					is_recursive:           stmt.is_recursive
@@ -14809,7 +14811,11 @@ fn (mut t VTranspiler) map_read(node Subscript, kind string, container string, k
 		return key
 	}
 	t.add_using('pyrt')
-	types := if kind == 'map_get' { '[${typ[4..].replace_once(']', ', ')}]' } else { '' }
+	types := if kind == 'map_get' && !typ.all_after(']').starts_with('&') {
+		'[${typ[4..].replace_once(']', ', ')}]'
+	} else {
+		''
+	}
 	helper := t.runtime_helper(if node.route == 0 { kind } else { kind + '_checked' })
 	call := '${helper}${types}(${container}, ${key})'
 	if node.route <= 0 {
@@ -14871,9 +14877,10 @@ pub fn (mut t VTranspiler) visit_subscript(node Subscript) string {
 	}
 
 	if node.key_read != '' && checkable_map(t.emitted_type(node.value)) {
-		scalar := t.emitted_type(node.value).all_after(']') in ['string', 'int', 'i64', 'f64',
-			'bool']
-		if scalar && node.key_read != 'store' {
+		item := t.emitted_type(node.value).all_after(']')
+		read_value := item in ['string', 'int', 'i64', 'f64', 'bool', 'Any']
+			|| item.starts_with('&pyrt.ListRef[')
+		if read_value && node.key_read != 'store' {
 			return t.map_read(node, 'map_get', value, t.visit_expr(node.slice))
 		}
 		if node.key_read != 'once' {

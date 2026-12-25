@@ -1,4 +1,5 @@
 import asyncio
+from typing import AsyncIterator
 
 
 async def forward_consumer() -> None:
@@ -32,7 +33,7 @@ def sync_variadic(first: int, *remaining: int):
 class Source:
     bias: int = 10
 
-    async def values(self, first: int, *items: int, bonus: int = 2):
+    async def values(self, first: int, *items: int, bonus: int = 2) -> AsyncIterator[int]:
         yield first + bonus + self.bias
         for item in items:
             yield item + bonus + self.bias

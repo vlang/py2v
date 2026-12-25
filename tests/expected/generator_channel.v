@@ -28,7 +28,7 @@ fn Source.static_values(ch chan int, xs ...int) {
 fn Source.class_values(ch chan int, xs ...int) {
 	defer { ch.close() }
 	for x in xs {
-		ch <- py2v_integer_mul1(x, 2, 'generator_channel.py:48', 'multiplication')
+		ch <- py2v_integer_mul1(x, 2, 'generator_channel.py:49', 'multiplication')
 	}
 }
 
@@ -77,7 +77,7 @@ fn with_nested_generator() []int {
 	producer := fn (ch chan int, xs ...int) {
 		defer { ch.close() }
 		for x in xs {
-			ch <- py2v_integer_mul1(x, 5, 'generator_channel.py:54', 'multiplication')
+			ch <- py2v_integer_mul1(x, 5, 'generator_channel.py:55', 'multiplication')
 		}
 	}
 	return fn [producer] () []int {

@@ -77,7 +77,7 @@ fn rebound() {
 	records = {
 		'title': 'kay'
 	}
-	println(pyrt.str(records[py2v_map_key1(records, 'title')]))
+	println(pyrt.str(py2v_map_get1[string, Any](records, 'title')))
 }
 
 fn bare_return() map[string]string {
@@ -92,7 +92,8 @@ fn py2v_map_key1[K, V](m map[K]V, key K) K {
 }
 
 fn py2v_map_get1[K, V](m map[K]V, key K) V {
-	return m[key] or { pyrt.fail(pyrt.key_error(pyrt.box(key))) }
+	if value := m[key] { return value }
+	pyrt.fail(pyrt.key_error(pyrt.box(key)))
 }
 
 fn py2v_float_text1[T](value T) string {
