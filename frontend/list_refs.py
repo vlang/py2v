@@ -10,6 +10,10 @@ from collections import defaultdict, deque
 from typing import Any, Dict, Iterable, Iterator, Optional, Set, Tuple
 
 
+SET_ALGEBRA_METHODS = ('union', 'intersection', 'difference', 'symmetric_difference',
+                       'issubset', 'issuperset', 'isdisjoint')
+
+
 class UnsupportedListIdentity(Exception):
     """A shared-list operation for which this lowering cannot preserve Python semantics."""
 
@@ -204,6 +208,11 @@ class Plan:
         if isinstance(node, (ast.Name, ast.arg)):
             tid = self.binding_types.get(getattr(node, '_binding', None), tid)
         return self.facts.types[tid] if tid is not None else {}
+
+    def reads_set_argument(self, call):
+        return (isinstance(call.func, ast.Attribute) and call.func.attr in SET_ALGEBRA_METHODS
+                and self.entry(call.func.value).get('k') == 'set'
+                and len(call.args) == 1 and not call.keywords and not isinstance(call.args[0], ast.Starred))
 
     def cls(self, node):
         entry = self.entry(node)
@@ -591,6 +600,8 @@ class Plan:
             if isinstance(call.func, ast.Attribute) and call.func.attr in (
                     'count', 'index', 'items', 'keys', 'values', 'join'):
                 continue
+            if self.reads_set_argument(call):
+                continue
             if isinstance(call.func, ast.Attribute) and call.func.attr == 'format' \
                     and self.entry(call.func.value).get('k') == 'str':
                 continue
@@ -848,6 +859,8 @@ class Plan:
                 continue
             if isinstance(call.func, ast.Attribute) and call.func.attr in ('count', 'index', 'items', 'keys', 'values', 'join'):
                 continue
+            if self.reads_set_argument(call):
+                continue
             if self.ref(call):
                 raise self.unsupported(f'py2v:{call.lineno}: shared list received from an unresolved call; '
                                        'cannot preserve native list identity at this boundary', call,
@@ -1071,8 +1084,9 @@ def lower(tree, chosen, runtime_call):
             if borrows_ref:
                 node.args[0] = items(node.args[0])
                 return wrap(node, node) if returns_ref and chosen.random_member(node) in ('choices', 'sample') else node
-            if (isinstance(node.func, ast.Attribute) and node.func.attr == 'join'
-                    and chosen.entry(node.func.value).get('k') == 'str'):
+            if (chosen.reads_set_argument(node)
+                    or (isinstance(node.func, ast.Attribute) and node.func.attr == 'join'
+                        and chosen.entry(node.func.value).get('k') == 'str')):
                 node.args = [items(a) if ref(a) else a for a in node.args]
             if getattr(node, '_api', '') == '__py2v__.list_ref':
                 return node

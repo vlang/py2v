@@ -5876,6 +5876,9 @@ def _truth_kind(node: ast.expr, facts: infer.TypeFacts) -> str:
     declare (inference's assumed layer)."""
     if getattr(node, "_api", "") == "__py2v__.enum_name":
         return "str"
+    if getattr(node, "_api", "") in ("__py2v__.set_union", "__py2v__.set_intersection",
+                                     "__py2v__.set_difference", "__py2v__.set_symmetric_difference"):
+        return "set"
     type_id = getattr(node, "_assumed", None)
     if type_id is None:
         type_id = getattr(node, "_type", None)
@@ -9107,6 +9110,13 @@ def _lower_dynamic_values(tree: ast.Module, table: Optional[symbols.SymbolTable]
             if len(node.ops) != 1:
                 return node
             left, right = node.left, node.comparators[0]
+            if (isinstance(node.ops[0], (ast.Eq, ast.NotEq))
+                    and _truth_kind(left, facts) == _truth_kind(right, facts) == "set"
+                    and not dynamic(left) and not dynamic(right)):
+                call = native_call("set_equal", [left, right], node, "bool")
+                if isinstance(node.ops[0], ast.NotEq):
+                    return ast.copy_location(ast.UnaryOp(op=ast.Not(), operand=call), node)
+                return call
             if not (dynamic(left) or dynamic(right)):
                 return node
             if isinstance(node.ops[0], (ast.Is, ast.IsNot)):
@@ -9264,6 +9274,19 @@ def _lower_dynamic_values(tree: ast.Module, table: Optional[symbols.SymbolTable]
                 if (node.func.id == "float" and len(node.args) == 1 and not node.keywords
                         and _is_float_text(node.args[0])):
                     node._api = "__py2v__.float_text"
+            if (isinstance(node.func, ast.Attribute) and node.func.attr in list_refs.SET_ALGEBRA_METHODS
+                    and not getattr(node, "_api", "") and not dynamic(node.func.value)
+                    and not getattr(node.func.value, "_ref_vtype", "")
+                    and _truth_kind(node.func.value, facts) == "set"):
+                # A set is a deduplicated V array; a generated helper does its algebra.
+                node._api = f"__py2v__.set_{node.func.attr}"
+                if _truth_kind(node, facts) == "set":
+                    source = getattr(node.func.value, "_type", None)
+                    entry = facts.types[source] if source is not None else {}
+                    if entry.get("k") == "set":
+                        item = facts.types[entry["elem"]]["k"]
+                        if item in ("int", "str", "float"):
+                            node._runtime_annotation = {"int": "[]int", "float": "[]f64", "str": "[]string"}[item]
             mark_integer_key_max(node)
             if is_native_list_index and isinstance(node.func, ast.Attribute):
                 return native_call("native_list_index", [node.func.value, node.args[0]], node, "int")
