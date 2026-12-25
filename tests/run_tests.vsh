@@ -34,7 +34,7 @@ fn resolve_py2v() string {
 // cosmetic differences do not fail a test. Both sides go through the same
 // formatting pass; if formatting fails, the input is returned unchanged.
 fn normalize_v_code(code string, seq int) string {
-	tmp := os.join_path(os.temp_dir(), 'py2v_fmt_${os.getpid()}_${seq}.v')
+	tmp := os.join_path(os.vtmp_dir(), 'py2v_fmt_${os.getpid()}_${seq}.v')
 	os.write_file(tmp, code) or { return code }
 	defer {
 		os.rm(tmp) or {}
@@ -335,7 +335,7 @@ exemptions := read_execution_exemptions(exemption_lines, case_names) or {
 	exit(1)
 }
 lower := '-lower' in os.args
-execution_root := os.join_path(os.temp_dir(), 'py2v_execution_${os.getpid()}')
+execution_root := os.join_path(os.vtmp_dir(), 'py2v_execution_${os.getpid()}')
 os.mkdir(execution_root, mode: 0o700) or { panic(err) }
 mut fixtures := []ExecutionCase{}
 mut exemption_counts := map[string]int{}
@@ -417,7 +417,7 @@ for entry in case_names {
 
 // Initializers must run, rather than merely putting positional arguments into
 // fields. Compare actual program output, including constructor calls in init.
-init_root := os.join_path(os.temp_dir(), 'py2v_init_${os.getpid()}')
+init_root := os.join_path(os.vtmp_dir(), 'py2v_init_${os.getpid()}')
 os.mkdir_all(init_root) or { panic(err) }
 init_source := os.join_path(cases_dir, 'init_execution.py')
 init_translation := os.exec([py2v, init_source])
@@ -480,7 +480,7 @@ for i, result in execution_results {
 	}
 }
 
-dynamic_root := os.join_path(os.temp_dir(), 'py2v_dynamic_${os.getpid()}')
+dynamic_root := os.join_path(os.vtmp_dir(), 'py2v_dynamic_${os.getpid()}')
 os.mkdir_all(dynamic_root) or { panic(err) }
 // This program needs native dict aliasing that pyrt.box cannot preserve. Its
 // compilation rejection is a guard against silently compiling wrong code, NOT
@@ -713,7 +713,7 @@ if pop_python.output.contains("KeyError: 'missing'") && pop_run.exit_code != 0
 os.rmdir_all(execution_root) or { panic(err) }
 
 // Definite assignment must preserve both Python results and unproven paths.
-assignment_root := os.join_path(os.temp_dir(), 'py2v_assignment_${os.getpid()}')
+assignment_root := os.join_path(os.vtmp_dir(), 'py2v_assignment_${os.getpid()}')
 os.mkdir_all(assignment_root) or { panic(err) }
 assignment_source := os.join_path(cases_dir, 'definite_assignment.py')
 assignment_translation := os.exec([py2v, assignment_source])
@@ -759,7 +759,7 @@ for witness in [
 	['builtin_typing_forward_cast', '1\n2\n3\n4\n5\n'],
 	['builtin_exit_shadow', '22\n'],
 ] {
-	builtin_root := os.join_path(os.temp_dir(), 'py2v_builtin_${witness[0]}_${os.getpid()}')
+	builtin_root := os.join_path(os.vtmp_dir(), 'py2v_builtin_${witness[0]}_${os.getpid()}')
 	os.mkdir_all(builtin_root) or { panic(err) }
 	source := os.join_path(cases_dir, witness[0] + '.py')
 	translated := os.exec([py2v, source])
@@ -784,7 +784,7 @@ for witness in [
 	os.rmdir_all(builtin_root) or { panic(err) }
 }
 // All exit modes share one compiled fixture and compare status as well as output.
-exit_root := os.join_path(os.temp_dir(), 'py2v_builtin_exit_${os.getpid()}')
+exit_root := os.join_path(os.vtmp_dir(), 'py2v_builtin_exit_${os.getpid()}')
 os.mkdir_all(exit_root) or { panic(err) }
 exit_source := os.join_path(cases_dir, 'builtin_exit.py')
 exit_translated := os.exec([py2v, exit_source])
@@ -866,7 +866,7 @@ if frozen_unit.exit_code == 0 {
 
 // An initializer that cannot start from a valid zero struct must fail visibly.
 // Keep these negative cases out of the generated-code expectation loop.
-init_errors := os.join_path(os.temp_dir(), 'py2v_init_errors_${os.getpid()}', 'main')
+init_errors := os.join_path(os.vtmp_dir(), 'py2v_init_errors_${os.getpid()}', 'main')
 os.mkdir_all(init_errors) or { panic(err) }
 for c in [['required_reference', 'Parent', 'child']] {
 	source := os.join_path(cases_dir, 'init_errors', c[0] + '.py')
@@ -902,7 +902,7 @@ for pkg in package_fixtures {
 	if !os.is_dir(pkg_dir) {
 		continue
 	}
-	out_dir := os.join_path(os.temp_dir(),
+	out_dir := os.join_path(os.vtmp_dir(),
 		'py2v_pkg_${pkg}_${os.getpid()}')
 	res := os.exec([py2v, '--package', pkg_dir, '-o', out_dir, '--check'])
 	if res.exit_code != 0 {
@@ -1138,7 +1138,7 @@ for pkg in package_fixtures {
 }
 
 // An external constructor resolves through the runtime when its package is absent.
-external_out := os.join_path(os.temp_dir(), 'py2v_init_external_${os.getpid()}')
+external_out := os.join_path(os.vtmp_dir(), 'py2v_init_external_${os.getpid()}')
 external := os.exec([py2v, '--package', os.join_path(cases_dir, 'pkg_init_external'), '-o',
 	external_out])
 external_code := os.read_file(os.join_path(external_out, 'py_pkg_init_external', 'use.v')) or {
@@ -1164,7 +1164,7 @@ os.rmdir_all(external_out) or { panic(err) }
 // compile fails, with and without -o, also when the output directory's name is
 // not the module's (`foo-bar/` holds `module foo_bar`); clean code passes, also
 // beside an unrelated broken .v file, which the check must not compile.
-check_root := os.join_path(os.temp_dir(), 'py2v_single_check_${os.getpid()}')
+check_root := os.join_path(os.vtmp_dir(), 'py2v_single_check_${os.getpid()}')
 for sub in ['foo-bar', 'clean', 'beside'] {
 	os.mkdir_all(os.join_path(check_root, sub)) or { panic(err) }
 }
@@ -1177,6 +1177,7 @@ single_checks := [
 	['broken (stdout)', broken_py, '', '1'],
 	['broken (-o)', broken_py, os.join_path(check_root, 'out.v'), '1'],
 	['broken (-o foo-bar/)', broken_py, os.join_path(check_root, 'foo-bar', 'out.v'), '1'],
+	['clean (stdout)', hello_py, '', '0'],
 	['clean (-o)', hello_py, os.join_path(check_root, 'clean', 'hello.v'), '0'],
 	['clean beside a broken file', hello_py, os.join_path(check_root, 'beside', 'hello.v'), '0'],
 ]
@@ -1198,13 +1199,13 @@ for c in single_checks {
 		failures << fail_line('FAIL', name, '')
 	}
 }
-// Without -o, `--check` compiles a scratch copy in os.temp_dir() named after
+// Without -o, `--check` compiles a scratch copy in os.vtmp_dir() named after
 // py2v's process id; a failed check must remove it too.
 mut leak_check := os.new_process(py2v)
 leak_check.set_args([broken_py, '--check'])
 leak_check.set_redirect_stdio()
 leak_check.run()
-leak_scratch := os.join_path(os.temp_dir(), 'py2v_check_${leak_check.pid}')
+leak_scratch := os.join_path(os.vtmp_dir(), 'py2v_check_${leak_check.pid}')
 leak_check.wait()
 leak_check.close()
 leak_name := 'single-file check: failed check removes its scratch copy'
@@ -1238,10 +1239,24 @@ os.rmdir_all(check_root) or { panic(err) }
 // the check: here py2v itself stands in for V and refuses `-shared`. And a
 // compiler that prints more than a pipe holds must not hang it: `loud` prints
 // about 300 KB and exits 1.
-compiler_root := os.join_path(os.temp_dir(), 'py2v_check_compiler_${os.getpid()}')
+compiler_root := os.join_path(os.real_path(os.vtmp_dir()), 'py2v_check_compiler_${os.getpid()}')
 os.mkdir_all(compiler_root) or { panic(err) }
 loud_src := os.join_path(compiler_root, 'loud.v')
-os.write_file(loud_src, "fn main() {\n\tline := 'x'.repeat(200)\n\tfor _ in 0 .. 1500 {\n\t\tprintln(line)\n\t}\n\texit(1)\n}\n") or {
+os.write_file(loud_src, "import os
+fn main() {
+	// The compiler lives beside the check folder. A relative VTMP would
+	// resolve inside it after the checker changes its working directory.
+	expected := os.dir(os.dir(os.executable()))
+	if os.real_path(os.dir(os.getwd())) == os.real_path(expected) {
+		println('check uses V temporary directory')
+	}
+	line := 'x'.repeat(200)
+	for _ in 0 .. 1500 {
+		println(line)
+	}
+	exit(1)
+}
+") or {
 	panic(err)
 }
 loud_bin := os.join_path(compiler_root, $if windows { 'loud.exe' } $else { 'loud' })
@@ -1254,7 +1269,8 @@ for c in [['fails closed without a diagnostic', py2v], ['drains a large output',
 	os.setenv('V', c[1], true)
 	res := os.exec([py2v, hello_py, '--check'])
 	name := 'single-file check: ${c[0]}'
-	if res.exit_code == 1 && res.output.contains('v -check exited with status') {
+	if res.exit_code == 1 && res.output.contains('v -check exited with status')
+		&& (c[1] != loud_bin || res.output.contains('check uses V temporary directory')) {
 		report('PASS', name, '')
 		passed++
 	} else {
@@ -1269,7 +1285,7 @@ os.rmdir_all(compiler_root) or { panic(err) }
 
 // When the Python frontend fails, py2v must say why: a file with a syntax error
 // and a file that does not exist both print the frontend's message and exit 1.
-frontend_root := os.join_path(os.temp_dir(), 'py2v_frontend_errors_${os.getpid()}')
+frontend_root := os.join_path(os.vtmp_dir(), 'py2v_frontend_errors_${os.getpid()}')
 os.mkdir_all(frontend_root) or { panic(err) }
 syntax_py := os.join_path(frontend_root, 'syntax.py')
 os.write_file(syntax_py, 'def f(:\n    pass\n') or { panic(err) }
@@ -1365,7 +1381,7 @@ os.rmdir_all(frontend_root) or { panic(err) }
 
 // An unsupported native representation leaves its site visible to the checker.
 // CPython still runs these witnesses to establish the missing behavior.
-refusal_root := os.join_path(os.temp_dir(), 'py2v_refusals_${os.getpid()}')
+refusal_root := os.join_path(os.vtmp_dir(), 'py2v_refusals_${os.getpid()}')
 os.mkdir_all(refusal_root) or { panic(err) }
 refusal_v := os.join_path(refusal_root, 'main.v')
 for witness in [
@@ -1507,7 +1523,7 @@ os.rmdir_all(refusal_root) or { panic(err) }
 
 // The direct ljust/rjust/center fallback rejects a fill longer than one character, as
 // CPython does, and leaves a class's own ljust method alone.
-just_root := os.join_path(os.temp_dir(), 'py2v_str_just_${os.getpid()}')
+just_root := os.join_path(os.vtmp_dir(), 'py2v_str_just_${os.getpid()}')
 os.mkdir_all(just_root) or { panic(err) }
 just_source := os.join_path(just_root, 'just_fill.py')
 os.write_file(just_source, 'from math import *\n\n\nclass Label:\n    def ljust(self, width: int) -> str:\n        return "L" + str(width)\n\n\ndef pad(text: str, fill: str) -> str:\n    return text.ljust(4, fill)\n\n\nprint(Label().ljust(2))\nprint(pad("x", "ab"))\n') or {
@@ -1554,7 +1570,7 @@ if just_kw_translated.output.contains('py2v_unsupported_string_padding_arguments
 os.rmdir_all(just_root) or { panic(err) }
 
 word_package := os.join_path(cases_dir, 'review_refusals', 'word_package')
-word_package_output := os.join_path(os.temp_dir(), 'py2v_word_package_${os.getpid()}')
+word_package_output := os.join_path(os.vtmp_dir(), 'py2v_word_package_${os.getpid()}')
 word_package_oracle := os.exec([python, '-B', '-E', '-s', os.join_path(word_package, '__init__.py')])
 word_package_check := os.exec([py2v, '--package', word_package, '-o', word_package_output, '--check'])
 word_package_v := os.read_file(os.join_path(word_package_output, 'py_word_package',
@@ -1579,7 +1595,7 @@ os.rmdir_all(word_package_output) or { panic(err) }
 // Parser regressions must survive V's formatter and syntax checker. Execute the
 // supported lowerings too: a parseable closure can still capture the wrong state.
 // These are repository-authored fixtures, never third-party corpus programs.
-parser_root := os.join_path(os.temp_dir(), 'py2v_parser_${os.getpid()}')
+parser_root := os.join_path(os.vtmp_dir(), 'py2v_parser_${os.getpid()}')
 os.mkdir_all(parser_root) or { panic(err) }
 execution_cases := ['bound_append', 'closure_capture_discriminator', 'conditional_condition',
 	'conditional_map', 'custom_remove', 'divmod_value', 'empty_isinstance', 'expression_walrus',
@@ -1642,7 +1658,7 @@ class_detail := if by_class.len > 0 { by_class.join(', ') } else { 'none' }
 // str.title() on ASCII follows CPython word boundaries. Non-ASCII must panic
 // instead of returning V's different title(), and a call with arguments or a
 // user-defined title() must stay an ordinary method call.
-title_root := os.join_path(os.temp_dir(), 'py2v_str_title_${os.getpid()}')
+title_root := os.join_path(os.vtmp_dir(), 'py2v_str_title_${os.getpid()}')
 os.mkdir_all(title_root) or { panic(err) }
 title_non_ascii_py := os.join_path(title_root, 'non_ascii.py')
 os.write_file(title_non_ascii_py, 'def titled(text: str) -> str:\n    return text.title()\n\nif __name__ == "__main__":\n    print(titled("caf\\u00e9"))\n    print(titled("na\\u00efve"))\n') or {
