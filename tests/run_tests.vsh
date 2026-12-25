@@ -1473,6 +1473,13 @@ for witness in [
 	['dict_view_membership_bad_args', 'TypeError', 'dict view arguments'],
 	['container_reverse_map_bad_arg', 'AttributeError', 'reverse arguments'],
 	['dict_pop_nested_self', '1', 'pop arguments'],
+	['join_keyword', 'keyword', 'join arguments'],
+	['join_mutated_options', 'mutated', 'join arguments'],
+	['join_extra_argument', 'extra', 'join arguments'],
+	['join_missing_iterable', 'missing', 'join arguments'],
+	['join_unpack_direct', 'more\na|b|c', 'dict unpack'],
+	['join_unpack_parameter', 'more\na|b|c', 'dict unpack'],
+	['join_unpack_stored', 'b|d|c\n7', 'dict unpack'],
 ] {
 	source := os.join_path(cases_dir, 'review_refusals', witness[0] + '.py')
 	oracle := os.exec([python, '-X', 'utf8', '-I', source])

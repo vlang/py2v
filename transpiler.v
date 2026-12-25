@@ -7236,7 +7236,7 @@ pub fn (mut t VTranspiler) visit_ann_assign(node AnnAssign) string {
 		// Populated annotated maps need their value type too: V otherwise infers it
 		// from the first item, rejecting subsequent heterogeneous writes.
 		if val is Dict && (val as Dict).keys.len > 0 && type_str.starts_with('map[') {
-			return '${kw}${target} ${op} ${type_str}${val_str}'
+			return '${kw}${target} ${op} ${typed_dict_code(type_str, val_str)}'
 		}
 		// An empty dict takes the annotated key and value types
 		if val is Dict && (val as Dict).keys.len == 0 && type_str.starts_with('map[')
@@ -12819,7 +12819,7 @@ fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type
 		if arg is Dict && (arg as Dict).keys.len > 0 && i < declared_params.len
 			&& declared_params[i].starts_with('map[') && !declared_params[i].ends_with(']Any') {
 			typ := declared_params[i]
-			arg_str = typ + t.visit_expr(arg)
+			arg_str = typed_dict_code(typ, t.visit_expr(arg))
 		} else if i < declared_params.len {
 			arg_str = t.integer_boundary(arg, arg_str, declared_params[i])
 		}
@@ -13211,6 +13211,20 @@ fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type
 				return '${obj}.split(" ")'
 			}
 			'join' {
+				if attr_node.value is Constant && attr_node.value.value is string {
+					// An empty **{} adds no arguments. Never drop an extra argument
+					// or turn a missing iterable into the separator itself.
+					if node.args.len != 1 || node.args[0] is Starred
+						|| node.keywords.any(it.arg != none || it.value !is Dict
+							|| (it.value as Dict).keys.len != 0) {
+						return t.unsupported_site('join_arguments',
+							'str.join needs one positional iterable', '')
+					}
+					// Iterating over a dictionary yields its keys in insertion order.
+					if vargs.len == 1 && t.emitted_type(node.args[0]).starts_with('map[string]') {
+						return '${as_receiver(vargs[0])}.keys().join(${obj})'
+					}
+				}
 				if vargs.len > 0 {
 					arg_type := t.infer_expr_type(node.args[0])
 					if arg_type == 'Any' {
@@ -15221,16 +15235,32 @@ fn (mut t VTranspiler) dict_literal_body(node Dict) string {
 	for i, key_opt in node.keys {
 		if key := key_opt {
 			pairs << '\t${t.visit_expr(key)}: ${t.visit_expr(node.values[i])}'
+		} else {
+			// A missing key marks **mapping. Skipping it can lose both keys and
+			// the call that produced them. Only **{} has no effect.
+			value := node.values[i]
+			if value !is Dict || value.keys.len != 0 {
+				return t.unsupported_site('dict_unpack', 'cannot unpack a mapping in a dict literal',
+					'')
+			}
 		}
 	}
+	if pairs.len == 0 {
+		return '{}'
+	}
 	return '{\n${pairs.join(',\n')},\n}'
+}
+
+// Only a literal takes a type prefix. Keep a checker refusal as a call.
+fn typed_dict_code(typ string, code string) string {
+	return if code.starts_with('{') { typ + code } else { code }
 }
 
 // typed_literal_arg renders one call argument, giving a collection literal the
 // explicit element type V cannot infer in argument position.
 pub fn (mut t VTranspiler) typed_literal_arg(arg Expr) string {
 	if arg is Dict && (arg as Dict).keys.len > 0 {
-		return 'map[${t.dict_key_type(arg)}]Any' + t.visit_expr(arg)
+		return typed_dict_code('map[${t.dict_key_type(arg)}]Any', t.visit_expr(arg))
 	}
 	return t.visit_expr(arg)
 }
