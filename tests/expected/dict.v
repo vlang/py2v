@@ -38,7 +38,8 @@ fn return_dict_index_int(key int) string {
 }
 
 fn py2v_map_get1[K, V](m map[K]V, key K) V {
-	return m[key] or { pyrt.fail(pyrt.key_error(pyrt.box(key))) }
+	if value := m[key] { return value }
+	pyrt.fail(pyrt.key_error(pyrt.box(key)))
 }
 
 fn main() {

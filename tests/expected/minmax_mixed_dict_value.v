@@ -11,7 +11,7 @@ fn table(a int, b f64) {
 		'hi': pyrt.box(py2v_numeric_box1(py2v_numeric_extreme1([Py2vNumber(a), Py2vNumber(b)], 1)))
 		'lo': pyrt.box(py2v_numeric_box1(py2v_numeric_extreme1([Py2vNumber(a), Py2vNumber(b)], -1)))
 	}
-	println((pyrt.str(d[py2v_map_key1(d, 'hi')])).str() + ' ' + (pyrt.str(d[py2v_map_key1(d, 'lo')])).str() + ' ' + (pyrt.str(pyrt.box(d))).str())
+	println((pyrt.str(py2v_map_get1[string, Any](d, 'hi'))).str() + ' ' + (pyrt.str(py2v_map_get1[string, Any](d, 'lo'))).str() + ' ' + (pyrt.str(pyrt.box(d))).str())
 }
 
 type Py2vNumber = f64 | int
@@ -88,9 +88,9 @@ fn py2v_numeric_box1(value Py2vNumber) pyrt.Value {
 	}
 }
 
-fn py2v_map_key1[K, V](m map[K]V, key K) K {
-	if key !in m { pyrt.fail(pyrt.key_error(pyrt.box(key))) }
-	return key
+fn py2v_map_get1[K, V](m map[K]V, key K) V {
+	if value := m[key] { return value }
+	pyrt.fail(pyrt.key_error(pyrt.box(key)))
 }
 
 fn main() {
@@ -99,7 +99,7 @@ fn main() {
 	d := map[string]Any{
 		'k': pyrt.box(py2v_numeric_box1(py2v_numeric_extreme1([Py2vNumber(a), Py2vNumber(b)], 1)))
 	}
-	println(pyrt.str(d[py2v_map_key1(d, 'k')]))
+	println(pyrt.str(py2v_map_get1[string, Any](d, 'k')))
 	table(4, 3.5)
 	table(4, 4.5)
 }

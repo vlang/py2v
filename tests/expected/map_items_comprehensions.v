@@ -19,8 +19,8 @@ fn show(data map[string]Any, prefix string, skip string, enabled bool) {
 		}
 		return py2v_comp_result2
 	})(data)
-	println(pyrt.str(rendered[py2v_map_key1(rendered, 'seen-b')]))
-	println(pyrt.length(rendered[py2v_map_key1(rendered, 'seen-list')]))
+	println(pyrt.str(py2v_map_get1[string, Any](rendered, 'seen-b')))
+	println(pyrt.length(py2v_map_get1[string, Any](rendered, 'seen-list')))
 	records := if !enabled {
 		[prefix]
 	} else {
@@ -45,9 +45,9 @@ fn show(data map[string]Any, prefix string, skip string, enabled bool) {
 	println(if ('seen-drop' in keys) { 'True' } else { 'False' })
 }
 
-fn py2v_map_key1[K, V](m map[K]V, key K) K {
-	if key !in m { pyrt.fail(pyrt.key_error(pyrt.box(key))) }
-	return key
+fn py2v_map_get1[K, V](m map[K]V, key K) V {
+	if value := m[key] { return value }
+	pyrt.fail(pyrt.key_error(pyrt.box(key)))
 }
 
 fn py2v_distinct1[T](a []T) []T {

@@ -65,7 +65,8 @@ fn show(small map[string]int, big map[string]int, rank int) {
 }
 
 fn py2v_map_get1[K, V](m map[K]V, key K) V {
-	return m[key] or { pyrt.fail(pyrt.key_error(pyrt.box(key))) }
+	if value := m[key] { return value }
+	pyrt.fail(pyrt.key_error(pyrt.box(key)))
 }
 
 @[noreturn]

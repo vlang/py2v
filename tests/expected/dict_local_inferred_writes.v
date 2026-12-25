@@ -8,16 +8,16 @@ fn main_func() {
 	mut values := map[string]Any{
 		'item': pyrt.box('first')
 	}
-	println(pyrt.str(values[py2v_map_key1(values, 'item')]))
+	println(pyrt.str(py2v_map_get1[string, Any](values, 'item')))
 	values['item'] = 2
-	println(pyrt.str(values[py2v_map_key1(values, 'item')]))
+	println(pyrt.str(py2v_map_get1[string, Any](values, 'item')))
 	values['other'] = 'last'
-	println((pyrt.str(values[py2v_map_key1(values, 'other')])).str() + ' ' + (values.len).str())
+	println((pyrt.str(py2v_map_get1[string, Any](values, 'other'))).str() + ' ' + (values.len).str())
 }
 
-fn py2v_map_key1[K, V](m map[K]V, key K) K {
-	if key !in m { pyrt.fail(pyrt.key_error(pyrt.box(key))) }
-	return key
+fn py2v_map_get1[K, V](m map[K]V, key K) V {
+	if value := m[key] { return value }
+	pyrt.fail(pyrt.key_error(pyrt.box(key)))
 }
 
 fn main() {

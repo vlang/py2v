@@ -32,12 +32,12 @@ fn once() {
 }
 
 fn nested(record map[string]Any) {
-	println(if (pyrt.type_name(record[py2v_map_key1(record, 'value')]) in ['list']) {
+	println(if (pyrt.type_name(py2v_map_get1[string, Any](record, 'value')) in ['list']) {
 		'True'
 	} else {
 		'False'
 	})
-	println(if (pyrt.type_name(pyrt.item_at(record[py2v_map_key1(record, 'value')], pyrt.box(0))) in [
+	println(if (pyrt.type_name(pyrt.item_at(py2v_map_get1[string, Any](record, 'value'), pyrt.box(0))) in [
 		'int',
 		'bool',
 	]) {
@@ -52,9 +52,9 @@ fn nested(record map[string]Any) {
 	})
 }
 
-fn py2v_map_key1[K, V](m map[K]V, key K) K {
-	if key !in m { pyrt.fail(pyrt.key_error(pyrt.box(key))) }
-	return key
+fn py2v_map_get1[K, V](m map[K]V, key K) V {
+	if value := m[key] { return value }
+	pyrt.fail(pyrt.key_error(pyrt.box(key)))
 }
 
 fn main() {
