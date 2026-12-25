@@ -185,7 +185,7 @@ fn run() {
 		mut scratch := ''
 		mut target := output_file
 		if target == '' {
-			scratch = os.join_path(os.temp_dir(), 'py2v_check_${os.getpid()}')
+			scratch = os.join_path(os.vtmp_dir(), 'py2v_check_${os.getpid()}')
 			os.mkdir_all(scratch) or {
 				eprintln('Error creating check directory: ${err}')
 				exit(1)
@@ -298,7 +298,7 @@ fn sanitize_module_name(raw string) string {
 
 fn format_v_code(code string) string {
 	// Write to temp file, format in-place with vfmt -w, then read back
-	tmp_file := os.temp_dir() + '/py2v_tmp_${os.getpid()}.v'
+	tmp_file := os.join_path(os.vtmp_dir(), 'py2v_tmp_${os.getpid()}.v')
 	os.write_file(tmp_file, code) or { return code }
 	defer {
 		os.rm(tmp_file) or {}
