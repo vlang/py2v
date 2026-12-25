@@ -186,6 +186,23 @@ def fold_static_methods(tree, table, closed_file):
                     return None
         return text(node)
 
+    def empty_expansion(kw):
+        # A direct, fresh {} stays empty if the only reads expand a copy or ask its size.
+        if not closed_file or kw.arg is not None or not isinstance(kw.value, ast.Name):
+            return False
+        key = binding(kw.value)
+        value = assignment(key, kw.value)
+        if not isinstance(value, ast.Dict) or value.keys or len(sites[key].sites) != 1:
+            return False
+        for read in reads[key]:
+            parent = parents.get(read)
+            if isinstance(parent, ast.keyword) and parent.arg is None:
+                continue
+            if not (isinstance(parent, ast.Call) and builtin(parent.func, "len")
+                    and parent.args == [read] and not parent.keywords):
+                return False
+        return True
+
     class Fold(ast.NodeTransformer):
         def visit_Subscript(self, node):
             self.generic_visit(node)
@@ -198,6 +215,9 @@ def fold_static_methods(tree, table, closed_file):
         def visit_Call(self, node):
             self.generic_visit(node)
             function = node.func
+            if (isinstance(function, ast.Attribute) and function.attr == "join"
+                    and isinstance(function.value, ast.Constant) and type(function.value.value) is str):
+                node.keywords = [kw for kw in node.keywords if not empty_expansion(kw)]
             if not isinstance(function, ast.Attribute) or function.attr not in methods:
                 return node
             method = function.attr
