@@ -33,26 +33,26 @@ mut:
 	text_losses int
 	lost_reprs  []string
 	// Maps and state tracked during transpilation
-	current_class_name     string
-	current_classmethod    bool
-	emitting_function      bool
-	nominal_enums          map[string]bool
-	escaped_identifiers    map[string]bool
-	extra_mut_vars         map[string]bool
-	func_defaults          map[string][]string
-	func_param_count       map[string]int
-	call_signatures        map[string]FunctionDef
-	module_safe_signatures map[string]FunctionDef
-	module_scalar_defaults map[string]int
-	module_dicts           map[string]Expr // a constant dict's display or annotation
-	module_functions       map[string]bool
+	current_class_name       string
+	current_classmethod      bool
+	emitting_function        bool
+	nominal_enums            map[string]bool
+	escaped_identifiers      map[string]bool
+	extra_mut_vars           map[string]bool
+	func_defaults            map[string][]string
+	func_param_count         map[string]int
+	call_signatures          map[string]FunctionDef
+	module_safe_signatures   map[string]FunctionDef
+	module_scalar_defaults   map[string]int
+	module_dicts             map[string]Expr // a constant dict's display or annotation
+	module_functions         map[string]bool
 	hashlib_import_collision bool
-	default_import_names   map[string]bool
-	call_before_def        map[string]bool
-	func_return_types      map[string]string
-	numeric_scalar_results map[string]bool
-	numeric_array_results  map[string]bool
-	recursive_int_results  map[string]bool
+	default_import_names     map[string]bool
+	call_before_def          map[string]bool
+	func_return_types        map[string]string
+	numeric_scalar_results   map[string]bool
+	numeric_array_results    map[string]bool
+	recursive_int_results    map[string]bool
 	// Methods whose receiver must be `mut` in V, keyed ClassName_method.
 	mut_receiver_methods map[string]bool
 	// Receiver and scope information for named comprehension callbacks.
@@ -93,8 +93,8 @@ mut:
 	class_attr_symbols  map[string]map[string]string
 	class_field_escapes map[string]map[string]string
 	// field_names gives the V name of each attribute name V rejects (field_spellings).
-	field_names         map[string]string
-	class_field_types   map[string]map[string][2]string // Python field to [emitted name, type]
+	field_names       map[string]string
+	class_field_types map[string]map[string][2]string // Python field to [emitted name, type]
 	// the bool_text of each field declared a container of bools, by class
 	class_field_bools   map[string]map[string]string
 	declared_fields     map[string]string
@@ -6310,7 +6310,7 @@ fn (mut t VTranspiler) visit_assignment(node Assign, package_initializer bool) s
 					inferred = '[]i64'
 				}
 			}
-			if inferred.len > 0 {
+			if inferred != '' {
 				// A rebinding does not change the declared type of a native Any map.
 				if !(n.id in node.redefined_targets && previous.starts_with('map[')
 					&& previous.ends_with(']Any')) {
@@ -12668,8 +12668,9 @@ fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type
 	// An adapter can emit a plain vlib call. Only a direct Python method
 	// identified by the lexical planner has a generated result method.
 	local_method := original.api == '' && original.func is Attribute
-	if original.api in ['__py2v__.string_search_index', '__py2v__.native_value_error_string_search_index',
-		'__py2v__.string_split', '__py2v__.native_value_error_string_split'] && original.func is Attribute {
+	if original.api in ['__py2v__.string_search_index',
+		'__py2v__.native_value_error_string_search_index', '__py2v__.string_split',
+		'__py2v__.native_value_error_string_split'] && original.func is Attribute {
 		obj := as_receiver(t.visit_expr(original.func.value))
 		args := original.args.map(t.visit_expr(it))
 		if original.api.ends_with('_split') {
@@ -13640,7 +13641,11 @@ fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type
 				// V's array `.count` takes a condition, not a value. Any other
 				// receiver may be a user class, so its own `.count` call is kept.
 				emitted_recv := t.emitted_type(attr_node.value)
-				recv_type := if emitted_recv != '' { emitted_recv } else { t.infer_expr_type(attr_node.value) }
+				recv_type := if emitted_recv != '' {
+					emitted_recv
+				} else {
+					t.infer_expr_type(attr_node.value)
+				}
 				recv_ann := get_expr_annotation(attr_node.value)
 				if recv_type == 'string' {
 					if vargs.len !in 1 .. 4 {
@@ -13721,7 +13726,10 @@ fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type
 				}
 				// Only a proven `str` is padded; any other receiver, such as a
 				// class with its own `zfill`, keeps its method call.
-				if attr_node.value is JoinedStr || t.emitted_type(attr_node.value) in ['string', '?string'] {
+				if attr_node.value is JoinedStr || t.emitted_type(attr_node.value) in [
+					'string',
+					'?string',
+				] {
 					if vargs.len == 1 {
 						return '${t.runtime_helper('zfill')}(${obj}, ${vargs[0]})'
 					}
@@ -13823,8 +13831,8 @@ fn (mut t VTranspiler) visit_call_at(original Call, permit WideSink, permit_type
 				recv_type := t.emitted_type(attr_node.value)
 				is_class := recv_type.trim_left('?&') in t.known_classes
 					|| (attr_node.value is Call && attr_node.value.func is Name
-					&& (attr_node.value.func.id in t.local_class_names
-					|| attr_node.value.func.id in t.known_classes))
+						&& (attr_node.value.func.id in t.local_class_names
+							|| attr_node.value.func.id in t.known_classes))
 				if !is_class {
 					is_list := recv_type.starts_with('[]') || attr_node.value is List
 					if is_list && vargs.len != 1 {
@@ -14598,14 +14606,14 @@ pub fn (mut t VTranspiler) visit_attribute(node Attribute) string {
 		return t.unsupported_site('slot_shadowed_class_constant',
 			'a subclass slot can override an inherited class constant', '')
 	}
-    if node.api == '__py2v__.keyerror_args_text' {
-        t.add_using('pyrt')
-        return 'pyrt.repr(pyrt.Value(pyrt.new_tuple(${t.visit_expr(node.value)}.args)))'
-    }
-    if node.api == '__py2v__.unsupported_keyerror_args' {
-        return t.unsupported_site('keyerror_args',
-            'caught KeyError.args requires Python tuple semantics', '')
-    }
+	if node.api == '__py2v__.keyerror_args_text' {
+		t.add_using('pyrt')
+		return 'pyrt.repr(pyrt.Value(pyrt.new_tuple(${t.visit_expr(node.value)}.args)))'
+	}
+	if node.api == '__py2v__.unsupported_keyerror_args' {
+		return t.unsupported_site('keyerror_args',
+			'caught KeyError.args requires Python tuple semantics', '')
+	}
 	if t.native_exceptions.len > 0 && node.attr == '__cause__' {
 		value := t.visit_expr(*node.value)
 		return '${t.runtime_helper('native_cause_text')}(${value})'
@@ -16300,8 +16308,8 @@ fn (mut t VTranspiler) dynamic_text_value(value Expr) bool {
 	if value is Call && value.func is Attribute && value.func.value is Name {
 		owner := value.func.value as Name
 		method := value.func as Attribute
-		return owner.id == 'pyrt' && method.attr in ['item_at', 'getattr', 'plus',
-			'minus', 'times', 'over', 'floor_div', 'modulo', 'box']
+		return owner.id == 'pyrt' && method.attr in ['item_at', 'getattr', 'plus', 'minus', 'times',
+			'over', 'floor_div', 'modulo', 'box']
 	}
 	return false
 }
@@ -16338,8 +16346,7 @@ fn (mut t VTranspiler) fmtval_segment(node FormattedValue) string {
 	}
 	if t.dynamic_text_value(node.value) {
 		if node.format_spec != none {
-			return '\${${t.unsupported_site('dynamic_format_spec',
-				'Python formatting of a runtime Value needs a proven scalar type', '')}}'
+			return '\${${t.unsupported_site('dynamic_format_spec', 'Python formatting of a runtime Value needs a proven scalar type', '')}}'
 		}
 		if node.conversion == 97 {
 			t.add_using('pyrt')
@@ -16788,8 +16795,7 @@ pub fn (mut t VTranspiler) visit_joined_str(node JoinedStr) string {
 			}
 			FormattedValue {
 				if val.format_spec != none && t.dynamic_text_value(val.value) {
-					inner += '\${${t.unsupported_site('dynamic_format_spec',
-						'Python formatting of a runtime Value needs a proven scalar type', '')}}'
+					inner += '\${${t.unsupported_site('dynamic_format_spec', 'Python formatting of a runtime Value needs a proven scalar type', '')}}'
 					continue
 				}
 				if spec := fstring_constant_spec(val) {
