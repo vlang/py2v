@@ -410,6 +410,10 @@ class ScopeTracker(ast.NodeVisitor):
                 and not any(isinstance(arg, ast.Starred) for arg in node.args):
             for index in self.mutating_functions[node.func.id]:
                 if index < len(node.args) and isinstance(node.args[index], ast.Name):
+                    # A shared default already passed by reference never needs a mut argument.
+                    arg = node.args[index]
+                    if getattr(arg, "_shared_default", False) and getattr(arg, "_ref_vtype", ""):
+                        continue
                     self.mutable.add(node.args[index].id)
                     self._record_assign(node.args[index].id, node)
         self.generic_visit(node)
@@ -1087,6 +1091,107 @@ def _binding_keys(scope: ast.AST, skip: Set[int], into_functions: bool = True) -
         elif match_mapping is not None and isinstance(n, match_mapping) and n.rest:
             names.append(n.rest)
     return {x if x == "*" else x.lower().strip("_") for x in names}
+
+
+def _share_list_defaults(tree: ast.Module, table: symbols.SymbolTable) -> bool:
+    """Keep one list at the definition site when all calls are visible in main."""
+    candidates = []
+    for fn in tree.body:
+        if not isinstance(fn, ast.FunctionDef) or fn.decorator_list or getattr(fn, "type_params", ()):
+            continue
+        args = fn.args
+        if (len(args.defaults) != 1 or args.posonlyargs or args.kwonlyargs or args.vararg
+                or args.kwarg or not isinstance(args.defaults[0], ast.List)):
+            continue
+        key = getattr(fn, "_binding", None)
+        if (key is not None and not table.bindings[key].rebound
+                and args.args[-1].annotation is not None
+                and _unparse_expr(args.args[-1].annotation) == "list[int]"
+                and all(isinstance(e, ast.Constant) and type(e.value) is int
+                        and 0 <= e.value <= 2147483647 for e in args.defaults[0].elts)):
+            candidates.append(fn)
+    if not candidates:
+        return False
+    taken = _binding_keys(tree, set())
+    if "*" in taken or any(b.name in ("list", "int") for b in table.bindings):
+        return False
+    uses: Dict[str, List[ast.Name]] = {fn.name: [] for fn in candidates}
+    parents = {}
+    for node in ast.walk(tree):
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, ast.Name):
+                taken.add(_v_spelling(child.id))
+                if child.id not in uses:
+                    continue
+                uses[child.id].append(child)
+            elif not isinstance(child, (ast.Call, ast.stmt)):
+                continue
+            parents[child] = node
+
+    def calls_to_fill(fn: ast.FunctionDef) -> List[ast.Call]:
+        calls = []
+        params = fn.args.args
+        for name in uses[fn.name]:
+            call = parents[name]
+            if (not isinstance(call, ast.Call) or call.func is not name
+                    or getattr(name, "_binding", None) != fn._binding
+                    or name.lineno <= fn.end_lineno
+                    or any(isinstance(a, ast.Starred) for a in call.args)):
+                return []
+            stmt = parents[call]
+            while isinstance(stmt, ast.Call):
+                stmt = parents[stmt]
+            if not (isinstance(stmt, (ast.Expr, ast.Assign, ast.AnnAssign)) and parents[stmt] is tree):
+                return []
+            if len(call.args) == len(params) and not call.keywords:
+                continue
+            if len(call.args) != len(params) - 1:
+                return []
+            if call.keywords and (len(call.keywords) != 1 or call.keywords[0].arg != params[-1].arg):
+                return []
+            calls.append(call)
+        return calls
+
+    shared = {}
+    index = 0
+    changed = False
+    for fn in candidates:
+        calls = calls_to_fill(fn)
+        if not calls:
+            continue
+        # Reassigning a parameter only changes the function's local name.
+        # A mutation of a shared list still goes through its list reference.
+        param = fn.args.args[-1]
+        if table.bindings[param._binding].rebound:
+            param._local_sequence_rebind = True
+        missing = []
+        for call in calls:
+            changed = True
+            if call.keywords:
+                # The last argument stays last. Positional mutation tracking can now see it.
+                call.args.append(call.keywords.pop().value)
+            else:
+                missing.append(call)
+        if not missing:
+            continue
+        while True:
+            index += 1
+            name = f"py2v_default_{index}"
+            if name not in taken:
+                break
+        value = fn.args.defaults.pop()
+        decl = ast.AnnAssign(target=ast.Name(id=name, ctx=ast.Store()),
+                             annotation=copy.deepcopy(fn.args.args[-1].annotation),
+                             value=value, simple=1)
+        shared[fn] = ast.fix_missing_locations(ast.copy_location(decl, fn))
+        for call in missing:
+            arg = ast.copy_location(ast.Name(id=name, ctx=ast.Load()), call)
+            arg._shared_default = True
+            call.args.append(arg)
+    if shared:
+        tree.body = [part for stmt in tree.body
+                     for part in ([stmt, shared[stmt]] if stmt in shared else [stmt])]
+    return changed
 
 
 def _mark_isinstance_subjects(tree: ast.Module) -> None:
@@ -13738,6 +13843,8 @@ def _process_source(source: str, file_path: str, project: Optional[ProjectFacts]
     if indexed:
         comprehension_targets.rewrite(tree, indexed)
     table = _resolve_bindings(tree)
+    if project is None and table is not None and _share_list_defaults(tree, table):
+        table = _resolve_bindings(tree)
     if _qualify_class_constant_reads(tree, table):
         table = _resolve_bindings(tree)
     unpacked = comprehension_targets.candidates(tree, table) if indexed is None else set()
