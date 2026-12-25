@@ -852,6 +852,17 @@ if cast_analysis.exit_code == 0 {
 	failed++
 	failures << fail_line('FAIL', cast_analysis_name, '')
 }
+default_analysis := os.exec([python, '-B', os.join_path(script_dir, 'shared_list_defaults_test.py')])
+default_analysis_name := 'functions: shared list defaults and unsupported call sites'
+if default_analysis.exit_code == 0 {
+	report('PASS', default_analysis_name, '')
+	passed++
+} else {
+	report('FAIL', default_analysis_name, '')
+	println(excerpt_n(default_analysis.output, 20))
+	failed++
+	failures << fail_line('FAIL', default_analysis_name, '')
+}
 frozen_unit := os.exec([@VEXE, 'test', os.join_path(project_dir, 'pyrt', 'frozenset_from_test.v')])
 frozen_unit_name := 'builtins: immutable set identity and copying'
 if frozen_unit.exit_code == 0 {
