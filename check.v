@@ -47,18 +47,25 @@ struct CheckDiagnostic {
 // loader's, for example a missing import); warnings and notices do not. The
 // numbered source excerpts V prints below a diagnostic can contain the same
 // text, `8 | x := 'a:1:2: error: z'`, and are never diagnostics themselves.
+const check_error_specs = [
+	['builder error', 'builder error: ', ': builder error: '],
+	['error', 'error: ', ': error: '],
+]!
+
 fn check_diagnostic(line string) ?CheckDiagnostic {
 	trimmed := line.trim_right('\r').trim_space()
 	if is_source_excerpt(trimmed) {
 		return none
 	}
-	for label in ['builder error', 'error'] {
-		if trimmed.starts_with('${label}: ') {
+	for spec in check_error_specs {
+		label := spec[0]
+		prefix := spec[1]
+		marker := spec[2]
+		if trimmed.starts_with(prefix) {
 			return CheckDiagnostic{
 				message: trimmed
 			}
 		}
-		marker := ': ${label}: '
 		at := trimmed.index(marker) or { continue }
 		location := trimmed[..at]
 		col := location.all_after_last(':')
@@ -226,7 +233,7 @@ fn check_v_modules(work_dir string, module_names []string, jobs int) []CheckResu
 	wg.wait()
 	results.close()
 
-	mut out := []CheckResult{}
+	mut out := []CheckResult{cap: module_names.len}
 	for {
 		result := <-results or { break }
 		out << result
@@ -240,7 +247,7 @@ fn check_v_modules(work_dir string, module_names []string, jobs int) []CheckResu
 // check_report renders the machine readable result table: one
 // `module<TAB>errors<TAB>first_error` line per module, sorted by name.
 fn check_report(results []CheckResult) string {
-	mut lines := []string{}
+	mut lines := []string{cap: results.len}
 	for r in results {
 		first := r.first_error.replace('\t', ' ').replace('\n', ' ')
 		lines << '${r.module_name}\t${r.error_count}\t${first}'
@@ -252,7 +259,7 @@ fn check_report(results []CheckResult) string {
 fn check_summary(results []CheckResult) string {
 	mut broken := 0
 	mut total := 0
-	mut counts := []int{}
+	mut counts := []int{cap: results.len}
 	for r in results {
 		total += r.error_count
 		if r.error_count > 0 {

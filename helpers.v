@@ -5,31 +5,49 @@ import math
 
 // indent indents each non-empty line of `code` by `level` using `indent_str`.
 pub fn indent(code string, level int, indent_str string) string {
-	if code == '' {
+	if code == '' || level <= 0 || indent_str == '' {
 		return code
 	}
 	prefix := indent_str.repeat(level)
-	lines := code.split('\n')
-	mut result := []string{}
-	for line in lines {
-		if line.len > 0 {
-			result << prefix + line
-		} else {
-			result << ''
+	mut out := strings.new_builder(code.len + prefix.len * 8)
+	mut line_start := 0
+	for i := 0; i <= code.len; i++ {
+		if i == code.len || code[i] == `\n` {
+			if i > line_start {
+				out.write_string(prefix)
+				out.write_string(code[line_start..i])
+			}
+			if i < code.len {
+				out.write_u8(`\n`)
+			}
+			line_start = i + 1
 		}
 	}
-	return result.join('\n')
+	return out.str()
 }
 
 // join_non_empty joins non-empty `items` with `sep`.
 pub fn join_non_empty(items []string, sep string) string {
-	mut filtered := []string{}
+	mut total := 0
 	for item in items {
-		if item.len > 0 {
-			filtered << item
-		}
+		total += item.len
 	}
-	return filtered.join(sep)
+	if total == 0 {
+		return ''
+	}
+	mut out := strings.new_builder(total + sep.len * items.len)
+	mut wrote := false
+	for item in items {
+		if item.len == 0 {
+			continue
+		}
+		if wrote {
+			out.write_string(sep)
+		}
+		out.write_string(item)
+		wrote = true
+	}
+	return out.str()
 }
 
 // StringBuilder for efficient string concatenation

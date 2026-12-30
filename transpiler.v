@@ -17060,7 +17060,18 @@ fn (mut t VTranspiler) visit_generator_exp_impl_walrus(elt Expr, generators []Co
 	}
 
 	tab := '\t'
-	mut lines := ['(fn () ${arr_type} {']
+	mut captures := []string{}
+	mut hidden_targets := []string{}
+	for comp in generators {
+		t.map_comprehension_captures(*comp.iter, hidden_targets, mut captures)
+		hidden_targets << for_target_names(*comp.target)
+		for if_clause in comp.ifs {
+			t.map_comprehension_captures(if_clause, hidden_targets, mut captures)
+		}
+	}
+	t.map_comprehension_captures(elt, hidden_targets, mut captures)
+	capture := if captures.len > 0 { ' [${captures.join(', ')}]' } else { '' }
+	mut lines := ['(fn${capture} () ${arr_type} {']
 	lines << '${tab}mut result := ${arr_type}{}'
 
 	// Track nesting depth; each generator adds a for-loop level.
@@ -17078,14 +17089,17 @@ fn (mut t VTranspiler) visit_generator_exp_impl_walrus(elt Expr, generators []Co
 		target_str := t.visit_expr(comp.target)
 
 		// Determine iteration expression (use range notation for range() calls)
-		mut for_expr := t.visit_expr(comp.iter)
+		mut for_expr := ''
+		mut emitted_for_header := false
 		for name in for_target_names(*comp.target) {
 			t.loop_state.unbound_guard_flags.delete(name)
 		}
 		t.loop_state.guard_conditional_loads = true
 		if comp.iter is Call {
 			call := comp.iter as Call
-			if call.func is Name && (call.func as Name).id == 'range' {
+			if call.func is Name && (call.func as Name).id == 'range'
+				&& call.args.len in [1, 2, 3]
+				&& 'range' !in t.module_functions && !t.is_bound_in_scope('range') {
 				if call.args.len == 1 {
 					end := t.visit_expr(call.args[0])
 					for_expr = '0..${end}'
@@ -17093,17 +17107,42 @@ fn (mut t VTranspiler) visit_generator_exp_impl_walrus(elt Expr, generators []Co
 					start := t.visit_expr(call.args[0])
 					end := t.visit_expr(call.args[1])
 					for_expr = '${start}..${end}'
-				} else if call.args.len == 3 {
+				} else {
 					start := t.visit_expr(call.args[0])
 					end := t.visit_expr(call.args[1])
 					step := t.visit_expr(call.args[2])
-					_ = step
-					for_expr = '${start}..${end}'
+					if (literal_word(call.args[2]) or { 0 }) == 1 {
+						for_expr = '${start}..${end}'
+					} else {
+						initial := t.new_tmp('range_start')
+						stop := t.new_tmp('range_stop')
+						stride := t.new_tmp('range_step')
+						next := t.runtime_helper('range_next')
+						counter := if target_str == '_' || target_str.starts_with('py2v_ident_') {
+							t.new_tmp('range_item')
+						} else {
+							target_str
+						}
+						lines << '${indent_}${initial} := int(${start})'
+						lines << '${indent_}${stop} := int(${end})'
+						lines << '${indent_}${stride} := int(${step})'
+						lines << "${indent_}if ${stride} == 0 { panic('ValueError: range() arg 3 must not be zero') }"
+						lines << '${indent_}for ${counter} := ${initial}; if ${stride} > 0 { ${counter} < ${stop} } else { ${counter} > ${stop} }; ${counter} = ${next}(${counter}, ${stop}, ${stride}) {'
+						if counter != target_str && target_str != '_' {
+							lines << '${indent_}\t${target_str} := ${counter}'
+						}
+						emitted_for_header = true
+					}
 				}
 			}
 		}
+		if !emitted_for_header && for_expr == '' {
+			for_expr = t.visit_expr(comp.iter)
+		}
 
-		lines << '${indent_}for ${target_str} in ${for_expr} {'
+		if !emitted_for_header {
+			lines << '${indent_}for ${target_str} in ${for_expr} {'
+		}
 		depth++
 		close_braces++
 
